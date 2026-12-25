@@ -46,17 +46,11 @@
 - Removed the full-page crop-grid preview from the Import screen; retained up to three sample voter crops.
 - Added batch metadata regression tests.
 
-## 5.3.4 — Real voter-list layout and serial-width fix
-- Detects voter serial anchors with 1–8 Bengali or ASCII digits, including ০১, ০০১, ০০০১, ০০০০১ and ০০০০০১.
-- First voter page detection now normalizes the serial value to numeric 1 instead of checking only `০০০১`/`0001`.
-- PDF preview overlays exact detected text-layer voter blocks rather than an assumed 18-cell grid; blank separator pages are skipped.
-- Adds optional serial start/end filters to single and batch PDF generation.
-- Adds Light/Dark appearance toggle and UI font-family selector.
-- Adds a custom embeddable TrueType (.ttf) font picker for generated PDF text; Noto Sans Bengali remains the bundled fallback.
-- Adds regression tests for padded serial variants and serial-range exports.
 
-
-## 5.3.5 — Windows CI fixes
-- SQLite connections used in context managers now close deterministically, preventing WinError 32 when temporary test databases are removed.
-- Bengali font validation no longer incorrectly requires Pillow's optional RAQM feature on every Windows wheel; it verifies the bundled TTF can be loaded and rendered by Pillow.
-- Added a regression test that deletes a SQLite database immediately after a context-managed connection exits.
+## 5.4.0
+- Integrated variable-width Bengali/ASCII serial detection into the latest Copilot Windows source.
+- Improved exact text-block voter detection and borderless crop validation.
+- Added custom PDF TTF/OTF font selection and Light/Dark appearance toggle.
+- Fixed SQLite connection lifetime so Windows temporary DB cleanup does not fail with WinError 32.
+- Verified import counts against the two supplied PDFs: 1,860 and 869 records.
+- See RELEASE_NOTES_v5.4.0_BN.md for measured results and limitations.

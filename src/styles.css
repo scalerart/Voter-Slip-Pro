@@ -3,27 +3,41 @@
 @tailwind utilities;
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
-:root{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-synthesis:none;text-rendering:optimizeLegibility}
-body{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif}
+:root{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-synthesis:none;text-rendering:optimizeLegibility;color-scheme:dark;background:#060913}
+html,body,#root{min-height:100%;margin:0}
+body{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.09),transparent 42%),#060913}
 input,select,textarea,button{font-family:inherit}
+input,select,textarea{transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
+input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(52,211,153,.65);box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+input::placeholder{color:#64748b}
+button{transition:filter .15s ease,transform .15s ease,box-shadow .15s ease}
+button:not(:disabled):active{transform:translateY(1px)}
+button:disabled{cursor:not-allowed}
+::selection{background:rgba(16,185,129,.3);color:#f8fafc}
+.app-shell{background:transparent}
+.app-sidebar{background:linear-gradient(180deg,rgba(10,16,31,.98),rgba(7,11,22,.98));box-shadow:10px 0 36px rgba(0,0,0,.16)}
+.app-main{background-image:radial-gradient(ellipse at 85% 0,rgba(14,165,233,.035),transparent 35%)}
+.app-main::-webkit-scrollbar{width:9px}
+.app-main::-webkit-scrollbar-thumb{background:#263246;border:2px solid #080d18;border-radius:999px}
+.suggestion-field{min-width:0}
+.suggestion-field input{width:100%;min-width:0}
+.suggestion-hint{min-height:1em;color:#718096;font-size:10px}
+[class*="rounded-2xl"][class*="border-slate-800"][class*="bg-slate-900"]{box-shadow:0 10px 30px rgba(0,0,0,.12)}
+@media(max-width:720px){.app-sidebar{width:4.5rem;padding:.75rem}.app-sidebar h1,.app-sidebar p,.app-sidebar nav button:not(:hover),.app-sidebar .mt-8,.app-sidebar>div:last-child{font-size:0}.app-sidebar nav button{justify-content:center;padding:.75rem}.app-main{padding:1rem}}
 
-/* User-selectable light theme. Dark remains the default appearance. */
-.theme-light { background:#f1f5f9 !important; color:#172033 !important; }
-.theme-light aside { background:#ffffff !important; border-color:#dbe3ec !important; }
-.theme-light main { background:#f1f5f9 !important; }
-.theme-light .bg-slate-950 { background:#f8fafc !important; }
-.theme-light .bg-slate-900 { background:#ffffff !important; }
-.theme-light .bg-slate-900\/60 { background:rgba(255,255,255,.88) !important; }
-.theme-light .bg-slate-800 { background:#e8eef5 !important; }
-.theme-light .text-white,.theme-light .text-slate-100,.theme-light .text-slate-200 { color:#172033 !important; }
-.theme-light .text-slate-300,.theme-light .text-slate-400 { color:#475569 !important; }
-.theme-light .text-slate-500 { color:#64748b !important; }
-.theme-light .border-slate-800,.theme-light .border-slate-700 { border-color:#cbd5e1 !important; }
-.theme-light input,.theme-light select,.theme-light textarea { background:#fff !important; color:#172033 !important; border-color:#cbd5e1 !important; }
-.theme-light .bg-\[\#060913\] { background:#f1f5f9 !important; }
-.theme-light .bg-slate-950\/90 { background:rgba(255,255,255,.96) !important; }
-.theme-light .hover\:bg-slate-900:hover { background:#e8eef5 !important; }
-.theme-light .text-emerald-300 { color:#047857 !important; }
-.theme-light .text-emerald-400 { color:#059669 !important; }
-.theme-light .text-sky-300 { color:#0369a1 !important; }
-.theme-light .text-amber-300 { color:#b45309 !important; }
+/* Accessible light appearance overrides; dark remains the default. */
+html[data-theme="light"]{color-scheme:light;background:#f4f7fb;color:#172033}
+html[data-theme="light"] body{background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.08),transparent 42%),#f4f7fb;color:#172033}
+html[data-theme="light"] .app-shell{background:#f4f7fb!important;color:#172033!important}
+html[data-theme="light"] .app-sidebar{background:linear-gradient(180deg,#ffffff,#f1f5f9)!important;box-shadow:8px 0 30px rgba(15,23,42,.08)}
+html[data-theme="light"] .app-main{background:#f8fafc!important;color:#172033!important}
+html[data-theme="light"] .bg-slate-950,html[data-theme="light"] .bg-slate-950\/50{background-color:#fff!important}
+html[data-theme="light"] .bg-slate-900,html[data-theme="light"] .bg-slate-900\/60,html[data-theme="light"] .bg-slate-900\/70{background-color:#fff!important}
+html[data-theme="light"] .bg-slate-800{background-color:#e8eef5!important}
+html[data-theme="light"] .text-white,html[data-theme="light"] .text-slate-100,html[data-theme="light"] .text-slate-200{color:#172033!important}
+html[data-theme="light"] .text-slate-300{color:#334155!important}
+html[data-theme="light"] .text-slate-400{color:#526174!important}
+html[data-theme="light"] .text-slate-500{color:#64748b!important}
+html[data-theme="light"] .border-slate-800,html[data-theme="light"] .border-slate-700{border-color:#d7e0ea!important}
+html[data-theme="light"] input,html[data-theme="light"] select,html[data-theme="light"] textarea{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
+html[data-theme="light"] .app-main::-webkit-scrollbar-thumb{background:#cbd5e1;border-color:#f8fafc}

@@ -25,7 +25,7 @@ def _save_borderless_voter_crop(
 ) -> None:
     """Save a clean, border-free voter crop without cutting printed glyphs.
 
-    Text-layer crops are rendered from the PDF at 300 DPI.  We trim only
+    Text-layer crops are rendered from the PDF at preview resolution. We trim only
     near-white paper, preserve a small white safety margin, suppress long
     straight cell rules at the outer edge, and apply restrained sharpening.
     The original source PDF is never modified.
@@ -62,7 +62,7 @@ def _save_borderless_voter_crop(
     bbox = mask.getbbox()
     if auto_trim and bbox:
         left, top, right, bottom = bbox
-        # 12 px at 300 DPI is a gentle paper margin around all printed content.
+        # A small safety inset preserves Bengali marks without touching neighbors.
         pad = 5  # small white safety margin; preserves glyphs without touching neighbours
         image = image.crop((max(0, left-pad), max(0, top-pad),
                             min(image.width, right+pad), min(image.height, bottom+pad)))
@@ -121,21 +121,17 @@ def _ink_bounds_on_page(page_image: Image.Image, clip: fitz.Rect, scale_x: float
     bottom = min(page_image.height, py0 + bbox[3] + pad)
     return fitz.Rect(left / scale_x, top / scale_y, right / scale_x, bottom / scale_y)
 
-def _normalize_serial_digits(serial: str) -> str:
-    """Normalize Bengali/ASCII serial digits while preserving leading zeroes."""
-    digits = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-    return re.sub(r"[^0-9]", "", str(serial or "").translate(digits))
-
-
 def _serial_sort_value(serial: str) -> int | None:
     """Convert Bengali/ASCII serial digits to an integer for stable voter ordering."""
-    normalized = _normalize_serial_digits(serial)
+    digits = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+    normalized = str(serial or "").translate(digits)
+    normalized = re.sub(r"[^0-9]", "", normalized)
     return int(normalized) if normalized else None
 
 
-def _serial_one_anchor(text: str) -> bool:
-    """Recognize serial 1 regardless of zero-padding (০১/০০১/০০০১/...)."""
-    for match in re.finditer(r"([০-৯0-9]{1,8})\s*[.।)]\s*(?:নাম|Name)\s*[:：]", str(text or ""), re.I):
+def _has_first_serial(text: str) -> bool:
+    """Detect a page beginning at serial 1 regardless of zero-padding or digit script."""
+    for match in re.finditer(r"(?m)^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", str(text or "")):
         if _serial_sort_value(match.group(1)) == 1:
             return True
     return False
@@ -155,9 +151,7 @@ def _text_voter_blocks(page):
             continue
         x0, y0, x1, y1, raw_text = block[:5]
         value = str(raw_text or "")
-        # Serial width is not fixed in Election Commission PDFs: common forms
-        # include ০১, ০০১, ০০০১, ০০০০১ and ০০০০০১. Accept one to eight digits.
-        anchor = re.search(r"([০-৯0-9]{1,8})\s*[.।)]\s*.*?নাম\s*[:：]", value, re.S)
+        anchor = re.search(r"(?m)^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", value)
         if not anchor:
             continue
         # Reject cancelled/partial entries. A real voter block must contain
@@ -223,26 +217,14 @@ def preview_voter_pdf(
         )
 
         manual_grid = int(cols or 0) > 0 and int(rows or 0) > 0
-        exact_blocks = [] if manual_grid else _text_voter_blocks(page)
-        if exact_blocks:
-            # Preview precisely the detected voter rectangles. The supplied lists
-            # have 15 record positions on page 3 and up to 18 on later pages; some
-            # positions are cancelled, so never draw synthetic cells for them.
-            cells = [{
-                "x": round((r.x0 / rect.width) * 100, 3),
-                "y": round((r.y0 / rect.height) * 100, 3),
-                "w": round((r.width / rect.width) * 100, 3),
-                "h": round((r.height / rect.height) * 100, 3),
-                "serial": serial,
-            } for r, serial in exact_blocks]
-        elif manual_grid:
+        if manual_grid:
             page_cols, page_rows = int(cols), int(rows)
             top_pct = float(margin_top_pct)
             y1_pct = 1.0 - float(margin_bottom_pct)
         elif rect.width > rect.height:
             page_cols = 3
             page_text = page.get_text("text") or ""
-            first_record_page = _serial_one_anchor(page_text)
+            first_record_page = _has_first_serial(page_text)
             page_rows = 5 if first_record_page else 6
             top_pct = 0.19 if first_record_page else 0.04
             y1_pct = 0.86
@@ -251,20 +233,19 @@ def preview_voter_pdf(
             top_pct = float(margin_top_pct)
             y1_pct = 1.0 - float(margin_bottom_pct)
 
-        if not exact_blocks:
-            x0_pct = float(margin_left_pct)
-            x1_pct = 1.0 - float(margin_right_pct)
-            cell_w_pct = (x1_pct - x0_pct) / page_cols
-            cell_h_pct = (y1_pct - top_pct) / page_rows
-            cells = []
-            for row in range(page_rows):
-                for col in range(page_cols):
-                    cells.append({
-                        "x": round((x0_pct + col * cell_w_pct) * 100, 3),
-                        "y": round((top_pct + row * cell_h_pct) * 100, 3),
-                        "w": round(cell_w_pct * 100, 3),
-                        "h": round(cell_h_pct * 100, 3),
-                    })
+        x0_pct = float(margin_left_pct)
+        x1_pct = 1.0 - float(margin_right_pct)
+        cell_w_pct = (x1_pct - x0_pct) / page_cols
+        cell_h_pct = (y1_pct - top_pct) / page_rows
+        cells = []
+        for row in range(page_rows):
+            for col in range(page_cols):
+                cells.append({
+                    "x": round((x0_pct + col * cell_w_pct) * 100, 3),
+                    "y": round((top_pct + row * cell_h_pct) * 100, 3),
+                    "w": round(cell_w_pct * 100, 3),
+                    "h": round(cell_h_pct * 100, 3),
+                })
         return {
             "page": start_page + 1,
             "total_pages": len(doc),
@@ -277,7 +258,7 @@ def preview_voter_pdf(
         doc.close()
 
 
-def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_count: int = 3):
+def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_count: int = 1):
     """Return only a few representative, high-resolution voter crop previews."""
     source = Path(file_path).expanduser().resolve()
     if not source.is_file() or source.suffix.lower() != ".pdf":
@@ -293,7 +274,7 @@ def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_co
                 pad = 2.0
                 clip = fitz.Rect(max(page.rect.x0, rect.x0-pad), max(page.rect.y0, rect.y0-pad),
                                  min(page.rect.x1, rect.x1+pad), min(page.rect.y1, rect.y1+pad))
-                pix = page.get_pixmap(matrix=fitz.Matrix(300/72, 300/72), clip=clip,
+                pix = page.get_pixmap(matrix=fitz.Matrix(200/72, 200/72), clip=clip,
                                       alpha=False, annots=False)
                 with tempfile.TemporaryDirectory(prefix="voterslip-preview-") as temp_dir:
                     sample_path = Path(temp_dir) / "sample.png"
@@ -436,7 +417,7 @@ def import_voter_pdf(
                     # boxes that contain only a serial number (no "নাম:") are skipped.
                     page_cols = 3
                     page_text = page.get_text("text") or ""
-                    first_record_page = _serial_one_anchor(page_text)
+                    first_record_page = _has_first_serial(page_text)
                     top_pct = 0.19 if first_record_page else 0.04
                     column_centers = [rect.width * ratio for ratio in (0.083, 0.364, 0.645)]
                     anchors = []
@@ -444,7 +425,7 @@ def import_voter_pdf(
                         for line in block.get("lines", []):
                             for span in line.get("spans", []):
                                 value = str(span.get("text", ""))
-                                match = re.match(r"^([০-৯0-9]{4})\s*[.।]\s*নাম\s*:", value)
+                                match = re.match(r"^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", value)
                                 if match:
                                     sx, sy = span["bbox"][0], span["bbox"][1]
                                     col = min(range(3), key=lambda idx: abs(sx - column_centers[idx]))

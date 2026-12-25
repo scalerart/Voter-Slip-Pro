@@ -90,7 +90,7 @@ Single PDF generation uses the latest explicitly entered centre, voter-area and 
 - Import-form geographic fields suggest values already present in imported records while still accepting new locations.
 - Existing candidate databases are migrated automatically to store template paths and layout data.
 - PDF output supports 1, 4, 6, 8 and 10 slips per page, plus legacy 2-up layouts.
-- Bengali candidate and template text is rendered with the bundled Noto Sans Bengali font through HarfBuzz/Raqm-compatible Pillow shaping.
+- Bengali candidate and template text is rendered with the bundled Noto Sans Bengali font through PyMuPDF `insert_htmlbox` / MuPDF HarfBuzz shaping. Direct `insert_textbox` glyph placement is not used for visible Bengali labels.
 
 ## Windows build
 
@@ -123,7 +123,7 @@ Validation on the supplied 111-page sample: text-block detection found 1,860 vot
 
 - Voter text blocks are rendered at 300 DPI; vector PDF text remains sharp and PNG output is lossless.
 - Borderless processing trims paper whitespace, removes long edge rules, and applies restrained contrast/sharpening.
-- Import preview shows no more than three actual voter crop samples.
+- Import preview shows one actual voter crop sample.
 - Choose a storage folder/drive before importing. New imports are arranged as `District/Upazila/Union/Ward/Polling-Centre/Gender/PDF-hash/`, with the original source PDF stored once; crop rectangles are kept in SQLite.
 - SHA-256 duplicate detection remains global: selecting the same PDF again will not create another import.
 - Existing imported files are not moved when the storage drive changes; the selected location applies to future imports.
@@ -139,7 +139,7 @@ The serial-anchored crop path requires an extractable PDF text layer (as present
 - Import archives the original PDF once and stores only voter page/rectangle/serial metadata in SQLite. It no longer writes one image file per voter.
 - Slip generation renders each voter rectangle directly from the archived source PDF as the output is built. This keeps disk usage and import work lower while retaining the original list as the single source of truth.
 - SHA-256 uniqueness remains enforced by SQLite. Identical source files are detected as duplicates and are not imported a second time.
-- Python source files and database text values are UTF-8; Bengali output uses the bundled Noto Sans Bengali font and Pillow RAQM shaping.
+- Python source files and database text values are UTF-8; visible Bengali output uses the bundled Noto Sans Bengali font and MuPDF HTMLbox/HarfBuzz shaping.
 - Import uses low-resolution blank-cell probes; high-resolution voter image rendering is deferred until slip generation.
 
 Existing databases containing saved crop images remain supported by the generator. New imports use the metadata-only workflow. Keep the archived original PDF in the configured data folder; slip generation depends on it.
@@ -148,7 +148,7 @@ Existing databases containing saved crop images remain supported by the generato
 
 - The original voter-list PDF is archived once per unique file (SHA-256 deduplication).
 - Voter entries store only page number, serial/order, and normalized crop geometry in SQLite. Individual voter crop images are **not** written to disk during import or manual crop adjustment.
-- The import screen renders a small set of temporary high-resolution crop previews (up to three) directly from the original PDF. Temporary preview bytes are discarded after the response.
+- The import screen renders one temporary high-resolution voter crop preview directly from the original PDF. Temporary preview bytes are discarded after the response.
 - Candidate-slip generation renders voter images on demand from the saved original PDF and stored crop geometry.
 - Polling centre, voter area, ward number, and election date are editable software fields and are overlaid on the slip template. Election date is stored with the candidate profile.
 - Python standard input/output uses UTF-8, JSON responses use `ensure_ascii=False`, SQLite text is stored as Unicode, and bundled Noto Sans Bengali fonts are used for PDF output. Do not encode Bengali text through a legacy ANSI/code-page conversion.
@@ -158,7 +158,7 @@ Existing databases containing saved crop images remain supported by the generato
 - Text-layer voter blocks are detected independently and sorted by Bengali/ASCII serial number.
 - Crop geometry is tightened against page raster ink bounds; long cell-edge rules are excluded while retaining a one-pixel safety margin around glyphs. This keeps borders and adjacent voter content out without storing voter images.
 - During PDF import, each text page is rasterized once for boundary analysis rather than rasterizing every voter separately.
-- During export, each source page is rasterized once and reused for all voter crops on that page. Output raster resolution is 108 DPI for multi-up slips; Bengali text artwork is cached and reused.
+- During export, each source page is rasterized once and reused for all voter crops on that page. Source pages render at up to 300 DPI with a 16-megapixel page cap; Bengali text artwork is cached and reused.
 - Each voter image remains temporary in memory and is not saved as an individual file. The original voter PDF is saved once per unique SHA-256.
 - Polling-centre, voter-area and ward labels are rendered as separate lines in the default slip layout; template mode supports the election-date field as well.
 
@@ -177,14 +177,41 @@ These are measured container results, not a Windows-PC performance guarantee. Re
 - Fixed batch export so the effective polling-centre, voter-area and ward values are forwarded to the PDF renderer instead of being discarded.
 - Added a saved-import metadata update action. The import form now loads the selected import's existing geography before edits, and changes are persisted to SQLite before export.
 - Batch export continues to use each selected import's own saved metadata; single export uses the current single-list overrides.
-- Removed the large full-page crop-grid preview from the Import screen. Only up to three borderless sample voter crops are rendered and shown.
+- Removed the large full-page crop-grid preview from the Import screen. Only one borderless sample voter crop is rendered and shown.
 - Kept source-PDF crop geometry and on-demand rendering; no per-voter image files are written by the crop preview.
 - Added regression tests for batch metadata forwarding.
 
-## v5.3.4 real voter-list compatibility
-- Variable-width Bengali/ASCII serials are accepted (including ০১, ০০১, ০০০১, ০০০০১, ০০০০০১).
-- Blank separator pages are skipped and the first page with valid voter records is used for preview.
-- Text-layer PDFs are cropped using each record's own text bounds; cancelled cells are not imported as voters.
-- Optional serial start/end filters are available in single and batch PDF export.
-- Light/Dark UI theme, UI font family selector, and custom Bengali-capable TTF font embedding for PDF output are included.
-- See `SOURCE_AUDIT_AND_TESTS_BN.md` for measured results against the two supplied Election Commission PDFs and the remaining limitations.
+## Bengali PDF quality and settings update
+
+- Bengali PDF rendering uses PyMuPDF `insert_htmlbox` and MuPDF HarfBuzz shaping, so Windows and Linux no longer depend on Pillow's optional Raqm build feature. Voter-centre, area, ward and election-date labels are rendered as complete strings and are never truncated to character limits.
+- Noto Sans Bengali is bundled and embedded in generated PDFs; shaped visible text and an invisible Unicode text layer preserve correct appearance and searchable Bengali text.
+- Voter source pages render at the selected 150/200/300 DPI quality, capped at 16 megapixels per page to keep memory bounded. Each page render is shared across its voter crops.
+- Import uses one sample preview and no longer exposes the four crop-margin sliders or automatic-trim option.
+- The voter-list table includes verified/unverified serial counts and duplicate-serial indicators; duplicate serials and duplicate candidate profiles are rejected.
+- Settings save PDF quality and default page layout. Database backup/restore covers the SQLite data; source PDFs in the configured storage folder must be backed up separately.
+
+## Dropdown metadata exactness
+
+- Polling centre, voter area and ward fields use saved dropdown values in Import and single-PDF generation.
+- PDF metadata is normalized as Unicode NFC and control-character trimmed before rendering.
+- Election dates entered from the candidate date control are displayed as Bengali DD-MM-YYYY values (for example `২২-১২-২০২৬`) instead of raw ISO text.
+- Template mode and the default slip layout both render the same centre, area, ward and election-date values.
+
+## Import entry and performance
+
+- District, upazila, union, ward, polling-centre and voter-area controls offer saved values as suggestions while allowing new text to be entered. A successful import persists new values for later use.
+- Required import fields are checked in the UI before the engine call, so empty area/ward values do not produce a remote RPC error.
+- The PDF quality settings provide 75, 100, 150, 200 and 300 DPI; 75 DPI is fastest, 200 DPI is the balanced default, and 300 DPI provides the highest detail. Crop sample previews use 200 DPI.
+- The desktop UI uses keyboard-focus feedback, compact mobile navigation and responsive panels while retaining the existing dark theme.
+
+## Cut & Stack print sorting
+
+- Normal / Row-wise keeps serial order across the physical grid: 1, 2, 3, 4, 5, 6 on page 1.
+- Cut & Stack / Bundle-wise creates cutting-machine-ready pages. For 6-up and 870 crops, page 1 is 1, 146, 291, 436, 581, 726; page 2 is 2, 147, 292, 437, 582, 727.
+- The print mode is available in PDF generation and Settings and is forwarded to single and batch exports. Batch filenames include `CutStack` or `Normal` so output sets are identifiable.
+
+## Exact metadata text boxes
+
+- Centre, voter-area, ward and election-date values are rendered through auto-fitting MuPDF HTMLbox/HarfBuzz shaping inside their saved template boxes.
+- Long values are scaled to fit rather than truncated or allowed to paint outside the configured percentage box.
+- Default-slip metadata also has one dedicated line per field and ReportLab clipping boundaries, preventing overlap with neighbouring voter or header areas.

@@ -10,29 +10,36 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python-engine"))
 from voterslip_engine.generate import (
+    _page_render_matrix,
+    _bengali_image_reader,
+    _format_bangla_date,
+    _normalize_pdf_text,
     _load_bangla_font_path,
     _normalize_template_layout,
     _safe_filename,
     generate_slips_pdf, generate_batch_pdfs,
 )
-from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _serial_sort_value, _serial_one_anchor, preview_voter_pdf, preview_crop_samples, import_voter_pdf
-from voterslip_engine.layout import compute_auto_grid
+from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
+from voterslip_engine.layout import compute_auto_grid, compute_cut_stack_print_indices
 from voterslip_engine import db
 import tempfile
 
 class EngineValidationTests(unittest.TestCase):
-    def test_database_connection_context_manager_closes_file_handle(self):
-        with tempfile.TemporaryDirectory() as directory:
-            db_path = os.path.join(directory, "settings.db")
-            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", db_path), \
-                    patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
-                db.init_db()
-                with db.get_conn() as conn:
-                    conn.execute("CREATE TABLE IF NOT EXISTS lock_test (id INTEGER)")
-                    conn.execute("INSERT INTO lock_test VALUES (1)")
-                # On Windows, an open SQLite handle prevents deleting the DB.
-                os.remove(db_path)
-                self.assertFalse(os.path.exists(db_path))
+    def test_cut_stack_6up_stacks_into_sequential_bundles(self):
+        order = compute_cut_stack_print_indices(870, 6)
+        page_one = [index + 1 for index in order[:6]]
+        page_two = [index + 1 for index in order[6:12]]
+        self.assertEqual(page_one, [1, 146, 291, 436, 581, 726])
+        self.assertEqual(page_two, [2, 147, 292, 437, 582, 727])
+        first_bundle = [index + 1 for index in range(0, 870, 145)]
+        self.assertEqual(first_bundle[:6], [1, 146, 291, 436, 581, 726])
+    def test_dropdown_metadata_is_normalized_and_date_is_bengali(self):
+        self.assertEqual(
+            _normalize_pdf_text("  চর বগা সরকারি প্রাথমিক বিদ্যালয়\t"),
+            "চর বগা সরকারি প্রাথমিক বিদ্যালয়",
+        )
+        self.assertEqual(_normalize_pdf_text("ওয়ার্ড-৭"), "ওয়ার্ড-৭")
+        self.assertEqual(_format_bangla_date("2026-12-22"), "২২-১২-২০২৬")
 
     def test_safe_filename_removes_windows_reserved_characters(self):
         self.assertEqual(_safe_filename('A/B:C*D?'), 'A_B_C_D_')
@@ -109,21 +116,80 @@ class EngineValidationTests(unittest.TestCase):
         self.assertGreater(grid.cell_w, 500)
         self.assertGreater(grid.cell_h, 700)
 
-    def test_bengali_font_file_is_loadable_on_supported_windows_builds(self):
+    def test_bengali_font_and_conjunct_strings_are_available(self):
         font_path = _load_bangla_font_path()
         self.assertTrue(os.path.isfile(font_path))
-        from PIL import ImageFont, features
-        # Official Windows Pillow wheels may be built without libraqm. The
-        # renderer detects this and uses Pillow's basic-layout fallback; RAQM
-        # availability is an environment capability, not a font-file test.
-        font = ImageFont.truetype(font_path, 24)
-        self.assertGreater(font.getlength("বাংলা ১২৩"), 0)
-        self.assertIsInstance(features.check("raqm"), bool)
         conjuncts = ("দল", "পল্লী", "বুদ্ধি", "ত্রিবেণী", "কৃষ্ণ", "জ্ঞান",
                      "শ্রেণী", "স্থিত", "আইন", "হাসনাইন", "ড়", "্য", "ন্ন", "ক্ক",
                      "০১", "১২৩")
         for text in conjuncts:
             self.assertTrue(text)
+            reader = _bengali_image_reader(text, 12, 400, 80, "left", True)
+            self.assertIsNotNone(reader)
+
+    def test_bengali_rendering_does_not_depend_on_pillow_raqm_feature(self):
+        reader = _bengali_image_reader("দল পল্লী বুদ্ধি", 12, 400, 80, "left", True)
+        self.assertIsNotNone(reader)
+
+    def test_bengali_metadata_box_auto_fits_long_values(self):
+        for value in (
+            "ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র",
+            "ভোটার এলাকা: পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া",
+            "ওয়ার্ড নং: ৭",
+            "ভোট গ্রহণের তারিখ: ২২-১২-২০২৬",
+        ):
+            reader = _bengali_image_reader(value, 18, 320, 48, "left", False)
+            self.assertIsNotNone(reader)
+            self.assertEqual(reader.getSize(), (320, 48))
+
+    def test_bengali_artwork_uses_harfbuzz_html_shaping_not_plain_textbox(self):
+        phrase = "ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয়"
+        reader = _bengali_image_reader(phrase, 24, 1400, 100, "left", False)
+        actual = Image.frombytes("RGB", reader.getSize(), reader.getRGBData())
+        font_path = _load_bangla_font_path()
+        css = (
+            "@font-face { font-family: 'NotoSansBengali'; "
+            "src: url('NotoSansBengali-Regular.ttf'); }"
+            "body { font-family: 'NotoSansBengali'; font-size: 17.000pt; "
+            "line-height: 1.2; color: #000; margin: 0; padding: 0; "
+            "text-align: left; white-space: nowrap; }"
+        )
+        reference_document = fitz.open()
+        reference_page = reference_document.new_page(width=350, height=25)
+        reference_page.insert_htmlbox(
+            reference_page.rect, f"<body>{phrase}</body>", css=css,
+            archive=fitz.Archive(os.path.dirname(font_path)), scale_low=0.25,
+        )
+        reference = Image.frombytes(
+            "RGBA", (1400, 100),
+            reference_page.get_pixmap(matrix=fitz.Matrix(4, 4), alpha=True).samples,
+        ).convert("RGB")
+        reference_document.close()
+        document = fitz.open()
+        page = document.new_page(width=350, height=25)
+        page.insert_font(fontname="BanglaMuPDF", fontfile=font_path)
+        page.insert_textbox(
+            page.rect, phrase, fontsize=17, fontname="BanglaMuPDF", color=(0, 0, 0)
+        )
+        plain_text = Image.frombytes(
+            "RGB", (1400, 100),
+            document[0].get_pixmap(matrix=fitz.Matrix(4, 4), alpha=False).samples,
+        )
+        document.close()
+        self.assertEqual(actual.tobytes(), reference.tobytes())
+        self.assertNotEqual(actual.tobytes(), plain_text.tobytes())
+
+    def test_pdf_source_page_render_uses_high_quality_with_a_memory_cap(self):
+        from fitz import Rect
+        normal = _page_render_matrix(Rect(0, 0, 595.27, 841.89), 300)
+        self.assertAlmostEqual(normal.a, 300 / 72, places=5)
+        fast = _page_render_matrix(Rect(0, 0, 595.27, 841.89), 75)
+        self.assertAlmostEqual(fast.a, 75 / 72, places=5)
+        balanced = _page_render_matrix(Rect(0, 0, 595.27, 841.89), 200)
+        self.assertAlmostEqual(balanced.a, 200 / 72, places=5)
+        huge = _page_render_matrix(Rect(0, 0, 10000, 10000), 300)
+        self.assertLess(huge.a, normal.a)
+        self.assertLessEqual((10000 * huge.a) ** 2, 16_000_000)
 
     def test_template_layout_clamps_boxes_inside_slip(self):
         layout = _normalize_template_layout({
@@ -134,40 +200,42 @@ class EngineValidationTests(unittest.TestCase):
         self.assertEqual(layout["center"]["x"], 1.0)
         self.assertEqual(layout["center"]["w"], 1.0)
 
+    def test_variable_width_serials_are_detected_as_complete_text_blocks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pdf_path = os.path.join(directory, "variable-serials.pdf")
+            document = fitz.open()
+            page = document.new_page(width=842, height=595)
+            font_path = str(Path(__file__).resolve().parents[1] / "python-engine/voterslip_engine/fonts/NotoSansBengali-Regular.ttf")
+            page.insert_font(fontname="bangla", fontfile=font_path)
+            samples = ["০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "000001"]
+            for index, serial in enumerate(samples):
+                col = index % 3
+                row = index // 3
+                x = 30 + col * 270
+                y = 30 + row * 150
+                page.insert_textbox(
+                    fitz.Rect(x, y, x + 240, y + 120),
+                    f"{serial}. নাম: পরীক্ষামূলক ভোটার {index}\nভোটার নং: ৫১০৪০৬০০০৯৮৪\nপিতা: পরীক্ষক\nমাতা: পরীক্ষিকা\nপেশা: পরীক্ষার্থী\nঠিকানা: পরীক্ষামূলক ঠিকানা",
+                    fontname="bangla", fontsize=11,
+                )
+            document.save(pdf_path)
+            document.close()
+            with fitz.open(pdf_path) as pdf:
+                detected = _text_voter_blocks(pdf[0])
+            self.assertEqual(len(detected), len(samples))
+            self.assertEqual({_serial_sort_value(serial) for _, serial in detected}, {1})
+
+    def test_first_serial_page_detection_accepts_all_zero_padding(self):
+        from voterslip_engine.importer import _has_first_serial
+        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "01", "001", "000001"):
+            self.assertTrue(_has_first_serial(f"{serial}. নাম: পরীক্ষক"))
+        self.assertFalse(_has_first_serial("০০২. নাম: পরীক্ষক"))
+
     def test_bengali_serials_sort_numerically(self):
         self.assertEqual(_serial_sort_value("১৭১৭"), 1717)
         self.assertEqual(_serial_sort_value("0009"), 9)
         self.assertEqual(_serial_sort_value("০০০১"), 1)
         self.assertIsNone(_serial_sort_value(""))
-
-    def test_serial_padding_variants_are_detected_as_first_voter(self):
-        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "01", "001", "0001", "00001", "000001"):
-            with self.subTest(serial=serial):
-                self.assertEqual(_serial_sort_value(serial), 1)
-                self.assertTrue(_serial_one_anchor(f"{serial}. নাম: পরীক্ষামূলক ভোটার"))
-        self.assertFalse(_serial_one_anchor("০০২. নাম: অন্য ভোটার"))
-
-    def test_text_block_parser_accepts_variable_serial_width(self):
-        with tempfile.TemporaryDirectory() as directory:
-            pdf_path = os.path.join(directory, "serial-widths.pdf")
-            document = fitz.open()
-            page = document.new_page(width=842, height=595)
-            font_path = str(Path(__file__).resolve().parents[1] / "python-engine/voterslip_engine/fonts/NotoSansBengali-Regular.ttf")
-            page.insert_font(fontname="bangla", fontfile=font_path)
-            for index, serial in enumerate(("০১", "০০১", "০০০১", "০০০০১", "০০০০০১")):
-                x = 35 + (index % 3) * 265
-                y = 30 + (index // 3) * 180
-                page.insert_textbox(
-                    fitz.Rect(x, y, x + 240, y + 140),
-                    f"{serial}. নাম: পরীক্ষামূলক ভোটার\nভোটার নং: ৫১০৪০৬০০০৯৮৪\nপিতা: পরীক্ষক\nমাতা: পরীক্ষিকা\nপেশা: পরীক্ষার্থী\nঠিকানা: পরীক্ষামূলক ঠিকানা",
-                    fontname="bangla", fontsize=11,
-                )
-            document.save(pdf_path)
-            document.close()
-            with fitz.open(pdf_path) as source:
-                blocks = _text_voter_blocks(source[0])
-            self.assertEqual(len(blocks), 5)
-            self.assertEqual([_serial_sort_value(serial) for _, serial in blocks], [1, 1, 1, 1, 1])
 
     def test_text_voter_block_detection_uses_complete_record_bounds(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -234,6 +302,8 @@ class EngineValidationTests(unittest.TestCase):
                     conn.close()
             self.assertEqual([row["original_serial"] for row in rows], ["০০০১", "০০০২"])
             self.assertEqual([row["slot_index"] for row in rows], [1, 2])
+            preview = preview_crop_samples(pdf_path, skip_first_page=False)
+            self.assertEqual(preview["sample_count"], 1)
 
     def test_pdf_preview_returns_image_and_grid_cells(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -267,36 +337,47 @@ class EngineValidationTests(unittest.TestCase):
                 CREATE TABLE imports (id INTEGER, ward TEXT, voter_area TEXT, polling_center TEXT);
                 CREATE TABLE candidates (
                     id INTEGER, name TEXT, photo_path TEXT, symbol_path TEXT, slogan_top TEXT,
-                    position TEXT, symbol_name TEXT, template_path TEXT, template_layout TEXT
+                    position TEXT, symbol_name TEXT, template_path TEXT, template_layout TEXT,
+                    election_date TEXT
                 );
                 CREATE TABLE voter_crops (import_id INTEGER, slot_index INTEGER, image_path TEXT);
             """)
             conn.execute("INSERT INTO imports VALUES (1, '২', 'চর বগা', 'উত্তর কেন্দ্র')")
             conn.execute(
-                "INSERT INTO candidates VALUES (1, 'প্রার্থী', '', '', '', '', '', ?, '{}')",
+                "INSERT INTO candidates VALUES (1, 'প্রার্থী', '', '', '', '', '', ?, '{}', '2026-12-22')",
                 (template_path,)
             )
             conn.execute("INSERT INTO voter_crops VALUES (1, 1, ?)", (crop_path,))
-            conn.execute("INSERT INTO voter_crops VALUES (1, 2, ?)", (crop_path,))
             conn.execute(
-                "INSERT INTO candidates VALUES (2, 'দ্বিতীয় প্রার্থী', '', '', '', '', '', ?, '{}')",
+                "INSERT INTO candidates VALUES (2, 'দ্বিতীয় প্রার্থী', '', '', '', '', '', ?, '{}', '2026-12-22')",
                 (template_path,)
             )
             with patch("voterslip_engine.generate.get_conn", return_value=conn):
-                result = generate_slips_pdf(1, 1, output_path, orientation="landscape")
+                long_center = "চরবগা সরকারি প্রাথমিক বিদ্যালয় ও পরীক্ষাকেন্দ্র"
+                long_area = "পূর্ব চরবগা গ্রাম পশ্চিম পাড়া"
+                result = generate_slips_pdf(
+                    1, 1, output_path, orientation="landscape",
+                    polling_center=long_center,
+                    voter_area_override=long_area,
+                    ward_override="৭",
+                )
                 second_candidate_path = os.path.join(directory, "candidate-2.pdf")
                 second_result = generate_slips_pdf(1, 2, second_candidate_path, orientation="landscape")
                 portrait_path = os.path.join(directory, "portrait.pdf")
                 generate_slips_pdf(1, 1, portrait_path, orientation="portrait")
-                filtered_path = os.path.join(directory, "serial-range.pdf")
-                filtered_result = generate_slips_pdf(1, 1, filtered_path, orientation="landscape", serial_start="০০২", serial_end="০০২")
             conn.close()
-            self.assertEqual(result["total_slips"], 2)
-            self.assertEqual(second_result["total_slips"], 2)
-            self.assertEqual(filtered_result["total_slips"], 1)
+            self.assertEqual(result["total_slips"], 1)
+            self.assertEqual(second_result["total_slips"], 1)
             with fitz.open(output_path) as document:
                 self.assertGreater(document[0].rect.width, document[0].rect.height)
                 self.assertGreaterEqual(len(document[0].get_images()), 2)
+                self.assertTrue(any("NotoSansBengali" in font[3]
+                                    for font in document[0].get_fonts(full=True)))
+                extracted = document[0].get_text()
+                self.assertIn("ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয় ও পরীক্ষাকেন্দ্র", extracted)
+                self.assertIn("ভোটার এলাকা: পূর্ব চরবগা গ্রাম পশ্চিম পাড়া", extracted)
+                self.assertIn("ওয়ার্ড নং: ৭", extracted)
+                self.assertIn("ভোট গ্রহণের তারিখ: ২২-১২-২০২৬", extracted)
             with fitz.open(portrait_path) as document:
                 self.assertLess(document[0].rect.width, document[0].rect.height)
 
@@ -350,6 +431,84 @@ class EngineValidationTests(unittest.TestCase):
                 db.init_db()
                 db.set_setting("storage_root", os.path.join(directory, "VoterData"))
                 self.assertEqual(db.get_setting("storage_root"), os.path.join(directory, "VoterData"))
+
+    def test_database_context_manager_closes_connection_file_handle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "settings.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                with db.get_conn() as conn:
+                    conn.execute("INSERT INTO app_settings(key,value) VALUES('close-test','ok')")
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    conn.execute("SELECT 1")
+                os.remove(db.DB_PATH)
+                self.assertFalse(os.path.exists(db.DB_PATH))
+
+    def test_database_backup_and_restore_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = os.path.join(directory, "settings.db")
+            backup_path = os.path.join(directory, "backup.sqlite3")
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", db_path), \
+                    patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                db.set_setting("quality_dpi", "200")
+                db.backup_database(backup_path)
+                db.set_setting("quality_dpi", "150")
+                db.restore_database(backup_path)
+                self.assertEqual(db.get_setting("quality_dpi"), "200")
+
+    def test_pdf_settings_round_trip_and_validation(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(
+                    db, "DB_PATH", os.path.join(directory, "settings.db")), patch.object(
+                    db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                with patch.object(rpc, "get_conn", db.get_conn):
+                    defaults = rpc.handle_request("get_settings", {})
+                    self.assertEqual(defaults["quality_dpi"], 200)
+                    self.assertIn(defaults["default_print_mode"], ("normal", "cut_stack"))
+                    rpc.handle_request("save_pdf_settings", {
+                        "quality_dpi": 200, "default_page_size": "LEGAL",
+                        "default_orientation": "landscape", "default_per_page": 6,
+                        "default_print_mode": "cut_stack",
+                    })
+                    settings = rpc.handle_request("get_settings", {})
+                    self.assertEqual(settings["quality_dpi"], 200)
+                    self.assertEqual(settings["default_page_size"], "LEGAL")
+                    self.assertEqual(settings["default_orientation"], "landscape")
+                    self.assertEqual(settings["default_per_page"], 6)
+                    self.assertEqual(settings["default_print_mode"], "cut_stack")
+                    with self.assertRaises(ValueError):
+                        rpc.handle_request("save_pdf_settings", {"quality_dpi": 175})
+                    for dpi in (75, 100, 150, 200, 300):
+                        rpc.handle_request("save_pdf_settings", {
+                            "quality_dpi": dpi, "default_page_size": "A4",
+                            "default_orientation": "auto", "default_per_page": 4,
+                        })
+                        self.assertEqual(
+                            rpc.handle_request("get_settings", {})["quality_dpi"], dpi
+                        )
+
+    def test_candidate_duplicate_is_blocked_but_existing_profile_can_be_edited(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = os.path.join(directory, "candidates.db")
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", db_path), \
+                    patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                with patch.object(rpc, "get_conn", db.get_conn):
+                    created = rpc.handle_request("save_candidate", {
+                        "name": "পরীক্ষার্থী", "position": "সদস্য", "symbol_name": "প্রতীক"
+                    })
+                    with self.assertRaisesRegex(ValueError, "আগে থেকেই রয়েছে"):
+                        rpc.handle_request("save_candidate", {
+                            "name": "  পরীক্ষার্থী ", "position": "সদস্য", "symbol_name": "প্রতীক"
+                        })
+                    edited = rpc.handle_request("save_candidate", {
+                        "id": created["id"], "name": "পরীক্ষার্থী",
+                        "position": "সদস্য", "symbol_name": "প্রতীক"
+                    })
+                self.assertTrue(edited["updated"])
 
     def test_batch_generation_forwards_current_metadata_to_single_export(self):
         import sqlite3

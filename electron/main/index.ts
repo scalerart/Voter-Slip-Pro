@@ -94,7 +94,7 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 740,
-    title: 'VoterSlip Pro v5.3.4 – Enterprise Edition',
+    title: 'VoterSlip Pro v5.0 – Enterprise Quality Edition',
     icon: iconPath,
     backgroundColor: '#060913',
     webPreferences: {
@@ -125,17 +125,31 @@ app.whenReady().then(() => {
     const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'PDF Files', extensions: ['pdf'] }] });
     return res.canceled ? null : res.filePaths[0];
   });
-  ipcMain.handle('pick-image', async () => {
-    const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+  ipcMain.handle('pick-font', async () => {
+    const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Font Files', extensions: ['ttf', 'otf'] }] });
     return res.canceled ? null : res.filePaths[0];
   });
-  ipcMain.handle('pick-font', async () => {
-    const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'TrueType Font', extensions: ['ttf'] }] });
+  ipcMain.handle('pick-image', async () => {
+    const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
     return res.canceled ? null : res.filePaths[0];
   });
   ipcMain.handle('pick-save-pdf', async (_e, defaultName: string) => {
     const res = await dialog.showSaveDialog({ defaultPath: defaultName || 'voter_slips.pdf', filters: [{ name: 'PDF Document', extensions: ['pdf'] }] });
     return res.canceled ? null : res.filePath;
+  });
+  ipcMain.handle('pick-save-backup', async () => {
+    const res = await dialog.showSaveDialog({
+      defaultPath: 'voterslip-backup.sqlite3',
+      filters: [{ name: 'VoterSlip Database Backup', extensions: ['sqlite3', 'db'] }]
+    });
+    return res.canceled ? null : res.filePath;
+  });
+  ipcMain.handle('pick-database-backup', async () => {
+    const res = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'VoterSlip Database Backup', extensions: ['sqlite3', 'db'] }]
+    });
+    return res.canceled ? null : res.filePaths[0];
   });
   ipcMain.handle('pick-folder', async () => {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });

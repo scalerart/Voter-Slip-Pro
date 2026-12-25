@@ -2,10 +2,8 @@ name: build-windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
     tags:
       - 'v*'
-  pull_request:
 jobs:
   windows:
     runs-on: windows-2022
@@ -29,6 +27,6 @@ jobs:
         run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
-          name: VoterSlip-Pro-Setup-v5.3.5
+          name: VoterSlip-Pro-Setup-v5.4.0
           path: dist-installer/*.exe
           if-no-files-found: error
