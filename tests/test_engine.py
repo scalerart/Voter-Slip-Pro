@@ -17,7 +17,7 @@ from voterslip_engine.generate import (
     _load_bangla_font_path,
     _normalize_template_layout,
     _safe_filename,
-    generate_slips_pdf, generate_batch_pdfs,
+    generate_slips_pdf, generate_batch_pdfs, _draw_builtin_template, _load_bangla_font,
 )
 from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
 from voterslip_engine.layout import compute_auto_grid, compute_cut_stack_print_indices
@@ -25,6 +25,26 @@ from voterslip_engine import db
 import tempfile
 
 class EngineValidationTests(unittest.TestCase):
+    def test_all_five_builtin_templates_render_to_pdf(self):
+        from reportlab.pdfgen import canvas
+        from reportlab.lib.utils import ImageReader
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            voter = Image.new("RGB", (320, 180), "white")
+            ImageDraw.Draw(voter).text((20, 30), "Voter information 0001", fill="black")
+            voter_reader = ImageReader(voter)
+            candidate = {"name": "পরীক্ষামূলক প্রার্থী", "position": "চেয়ারম্যান",
+                         "symbol_name": "আনারস", "slogan_top": "উন্নয়নের অঙ্গীকার"}
+            font_name = _load_bangla_font()
+            for template_id in ("modern_sidebar", "elegant_banner", "minimal_premium", "bold_hero", "compact_print"):
+                output = os.path.join(d, template_id + ".pdf")
+                pdf = canvas.Canvas(output, pagesize=(420, 260))
+                _draw_builtin_template(pdf, template_id, 10, 10, 400, 240, voter_reader, None, None,
+                                       candidate, "চরবগা সরকারি প্রাথমিক বিদ্যালয়", "চরবগা", "০১",
+                                       "২৫-১২-২০২৬", "০০০১", font_name)
+                pdf.save()
+                self.assertGreater(os.path.getsize(output), 500)
+
     def test_cut_stack_6up_stacks_into_sequential_bundles(self):
         order = compute_cut_stack_print_indices(870, 6)
         page_one = [index + 1 for index in order[:6]]

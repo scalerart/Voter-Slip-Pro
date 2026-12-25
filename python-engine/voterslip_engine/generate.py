@@ -45,6 +45,87 @@ def _format_bangla_date(value):
     return raw.translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
 
 
+def _draw_builtin_template(c, template_id, x, y, w, h, voter_reader, photo_reader, symbol_reader,
+                          candidate, center_text, area_text, ward_text, election_date_text,
+                          voter_serial, font_name):
+    """Render one of the five built-in print templates using vector shapes.
+
+    All templates share the same candidate/voter data contract; only layout and
+    color treatment differ. The voter crop is always drawn as an isolated image.
+    """
+    palettes = {
+        "modern_sidebar": ((0.06, 0.20, 0.28), (0.08, 0.55, 0.48), (0.96, 0.98, 0.98)),
+        "elegant_banner": ((0.12, 0.20, 0.36), (0.78, 0.57, 0.22), (0.99, 0.98, 0.94)),
+        "minimal_premium": ((0.16, 0.20, 0.25), (0.35, 0.42, 0.50), (1.0, 1.0, 1.0)),
+        "bold_hero": ((0.36, 0.08, 0.12), (0.82, 0.20, 0.18), (1.0, 0.97, 0.95)),
+        "compact_print": ((0.10, 0.28, 0.24), (0.16, 0.48, 0.39), (1.0, 1.0, 1.0)),
+    }
+    template_id = template_id if template_id in palettes else "modern_sidebar"
+    primary, accent, paper = palettes[template_id]
+    c.setFillColorRGB(*paper); c.roundRect(x, y, w, h, 5, fill=1, stroke=0)
+    c.setStrokeColorRGB(*accent); c.setLineWidth(0.8); c.roundRect(x, y, w, h, 5, fill=0, stroke=1)
+    header_h = h * (0.31 if template_id != "compact_print" else 0.25)
+    if template_id == "modern_sidebar":
+        side_w = w * 0.23
+        c.setFillColorRGB(*primary); c.roundRect(x, y, side_w, h, 5, fill=1, stroke=0)
+        c.rect(x + side_w - 5, y, 5, h, fill=1, stroke=0)
+        if photo_reader:
+            c.drawImage(photo_reader, x + side_w*0.12, y + h*0.57, width=side_w*0.76, height=h*0.31, preserveAspectRatio=True, anchor='c', mask='auto')
+        if symbol_reader:
+            c.drawImage(symbol_reader, x + side_w*0.25, y + h*0.12, width=side_w*0.5, height=h*0.23, preserveAspectRatio=True, anchor='c', mask='auto')
+        tx, tw = x + side_w + 6, w - side_w - 12
+        title_y = y + h - 13
+        c.setFillColorRGB(*primary); _draw_fitted_text(c, tx, title_y-3, tw, 13, candidate["name"], max_font=12, align="left")
+        _draw_fitted_text(c, tx, title_y-17, tw, 11, f'{candidate["position"]}  {candidate["symbol_name"]}', max_font=8, align="left")
+        meta_y = y + h*0.48
+        _draw_fitted_text(c, tx, meta_y, tw, 10, f'কেন্দ্র: {center_text} | ওয়ার্ড: {ward_text}', max_font=7, align="left")
+        _draw_fitted_text(c, tx, meta_y-11, tw, 10, f'এলাকা: {area_text} | তারিখ: {election_date_text}', max_font=7, align="left")
+        crop_x, crop_y, crop_w, crop_h = tx, y + 4, tw, h*0.39
+    else:
+        if template_id == "elegant_banner":
+            c.setFillColorRGB(*primary); c.roundRect(x, y+h-header_h, w, header_h, 5, fill=1, stroke=0)
+            c.rect(x, y+h-header_h, w, 5, fill=1, stroke=0)
+            photo_box = (x+6, y+h-header_h+4, header_h*0.72, header_h*0.72)
+            text_x = x + header_h*0.82
+        elif template_id == "bold_hero":
+            c.setFillColorRGB(*primary); c.rect(x, y+h-header_h, w, header_h, fill=1, stroke=0)
+            c.setFillColorRGB(*accent); c.rect(x, y+h-header_h, w, 4, fill=1, stroke=0)
+            photo_box = (x+6, y+h-header_h+5, header_h*0.66, header_h*0.66)
+            text_x = x + header_h*0.78
+        elif template_id == "compact_print":
+            c.setFillColorRGB(*primary); c.rect(x, y+h-header_h, w, header_h, fill=1, stroke=0)
+            photo_box = (x+5, y+h-header_h+4, header_h*0.62, header_h*0.62)
+            text_x = x + header_h*0.72
+        else:  # minimal premium
+            c.setFillColorRGB(0.94, 0.96, 0.97); c.roundRect(x+3, y+h-header_h+3, w-6, header_h-6, 4, fill=1, stroke=0)
+            photo_box = (x+7, y+h-header_h+5, header_h*0.66, header_h*0.66)
+            text_x = x + header_h*0.78
+        if photo_reader:
+            c.drawImage(photo_reader, *photo_box, preserveAspectRatio=True, anchor='c', mask='auto')
+        text_color = (1,1,1) if template_id in {"elegant_banner", "bold_hero", "compact_print"} else primary
+        c.setFillColorRGB(*text_color)
+        _draw_fitted_text(c, text_x, y+h-17, w-(text_x-x)-6, 13, candidate["name"], max_font=12 if template_id != "compact_print" else 9, align="left")
+        _draw_fitted_text(c, text_x, y+h-30, w-(text_x-x)-6, 11, f'{candidate["position"]}  |  {candidate["symbol_name"]}', max_font=8, align="left")
+        if template_id == "bold_hero" and candidate["slogan_top"]:
+            _draw_fitted_text(c, text_x, y+h-42, w-(text_x-x)-6, 9, candidate["slogan_top"], max_font=7, align="left")
+        c.setFillColorRGB(*primary)
+        meta_y = y + h - header_h - 12
+        _draw_fitted_text(c, x+6, meta_y, w-12, 10, f'ভোট কেন্দ্র: {center_text}   ওয়ার্ড: {ward_text}', max_font=7, align="left")
+        _draw_fitted_text(c, x+6, meta_y-11, w-12, 10, f'ভোটার এলাকা: {area_text}   তারিখ: {election_date_text}', max_font=7, align="left")
+        crop_x, crop_y = x+6, y+5
+        crop_w, crop_h = w-12, max(12, h-header_h-48)
+        if symbol_reader:
+            symbol_size = min(22, crop_h*0.55)
+            c.drawImage(symbol_reader, x+w-symbol_size-6, y+4, width=symbol_size, height=symbol_size, preserveAspectRatio=True, anchor='c', mask='auto')
+            crop_w = max(12, crop_w-symbol_size-4)
+    c.drawImage(voter_reader, crop_x, crop_y, width=crop_w, height=crop_h, preserveAspectRatio=True, anchor='c', mask='auto')
+    _draw_hidden_unicode_text(c, x+2, y+2, font_name, (
+        voter_serial, candidate["name"], candidate["position"], candidate["symbol_name"],
+        f"ভোট কেন্দ্র: {center_text}", f"ভোটার এলাকা: {area_text}",
+        f"ওয়ার্ড নং: {ward_text}", f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
+    ))
+
+
 def _normalize_template_layout(value):
     """Validate persisted percentage-based template positions before drawing."""
     try:
@@ -274,9 +355,13 @@ def generate_slips_pdf(
             raise ValueError(f"অসমর্থিত পেজ সাইজ: {page_size_name}")
         page_w, page_h = PAGE_SIZES[page_key]
         template_path = str(cand["template_path"] or "").strip() if "template_path" in cand.keys() else ""
-        template_layout = _normalize_template_layout(
-            cand["template_layout"] if "template_layout" in cand.keys() else "{}"
-        )
+        raw_template_layout = cand["template_layout"] if "template_layout" in cand.keys() else "{}"
+        try:
+            template_config = json.loads(raw_template_layout) if isinstance(raw_template_layout, str) else raw_template_layout
+        except (TypeError, ValueError):
+            template_config = {}
+        template_id = str(template_config.get("template_id", "modern_sidebar")) if isinstance(template_config, dict) else "modern_sidebar"
+        template_layout = _normalize_template_layout(raw_template_layout)
         if template_path and not os.path.isfile(template_path):
             raise FileNotFoundError(f"স্লিপ টেমপ্লেট ফাইল পাওয়া যায়নি: {template_path}")
         template_reader = ImageReader(template_path) if template_path else None
@@ -412,6 +497,13 @@ def generate_slips_pdf(
                         f"ওয়ার্ড নং: {ward_text}",
                         f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
                     ))
+                    continue
+
+                if template_id in {"modern_sidebar", "elegant_banner", "minimal_premium", "bold_hero", "compact_print"}:
+                    _draw_builtin_template(
+                        c, template_id, x, y, w, h, voter_reader, photo_reader, symbol_reader,
+                        cand, center_text, area_text, ward_text, election_date_text, voter_serial, font_name
+                    )
                     continue
 
                 c.setLineWidth(0.75)

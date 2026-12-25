@@ -54,3 +54,14 @@
 
 ## Recommended next acceptance gate
 Provide the two original voter-list PDFs. Run complete import on both, reconcile valid records and serial anomalies, visually sample crops from every page type, and benchmark import/export on a documented Windows 10/11 reference PC before marking production-ready.
+
+
+## এই আপডেটে অতিরিক্ত পরিবর্তন (2026-12-25)
+
+- Candidate form-এ পাঁচটি built-in PDF template selector যোগ করা হয়েছে: Modern Sidebar, Elegant Banner, Minimal Premium, Bold Hero, Compact Print Pro।
+- নির্বাচিত template ID প্রার্থীর বিদ্যমান `template_layout` JSON-এ সংরক্ষিত হয়; পুরোনো profile-গুলোর migration ছাড়াই default template ব্যবহার হয়।
+- PDF generator-এ পাঁচটি vector-based built-in layout যোগ করা হয়েছে। একই voter crop, candidate photo, symbol, candidate name, position, centre, area, ward ও election date ব্যবহার করে layout ভিন্ন হয়।
+- সরবরাহ করা `bangla_election_voter_slip_generator.html`-কে `assets/reference-template-designer.html` হিসেবে মূল সোর্সে রাখা হয়েছে।
+- Light Mode-এর amber/emerald/sky/pink/rose status text ও tinted surfaces-এর contrast override যোগ করা হয়েছে; template selector-ও দুই থিমে আলাদা contrast পায়।
+
+**সীমাবদ্ধতা:** supplied HTML-এর image background removal, crop modal, arbitrary extra voter fields, drag-resize template editor এবং সব editable design controls এখনো সম্পূর্ণভাবে React/PDF engine-এ port করা হয়নি। Built-in template নির্বাচন ও PDF rendering যুক্ত হয়েছে; এগুলোকে সম্পূর্ণ visual designer বলা যাবে না। OCR-only PDF-র universal crop accuracy এবং real 111/51-page reference-PDF validation-ও এই পরিবেশে যাচাই করা হয়নি।

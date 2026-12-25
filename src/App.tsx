@@ -125,6 +125,14 @@ export default function App() {
   const [symbolPath, setSymbolPath] = useState('');
   const [candidateSearch, setCandidateSearch] = useState('');
   const [templatePath, setTemplatePath] = useState('');
+  const [templateId, setTemplateId] = useState('modern_sidebar');
+  const builtinTemplates = [
+    { id: 'modern_sidebar', bn: 'মডার্ন সাইডবার', en: 'Modern Sidebar', hint: 'ছবি ও ভোটার তথ্যের পৃথক প্যানেল' },
+    { id: 'elegant_banner', bn: 'ইলিগ্যান্ট ব্যানার', en: 'Elegant Banner', hint: 'উপরে পরিচ্ছন্ন ব্যানার' },
+    { id: 'minimal_premium', bn: 'মিনিমাল প্রিমিয়াম', en: 'Minimal Premium', hint: 'কম রঙ, পরিষ্কার বিন্যাস' },
+    { id: 'bold_hero', bn: 'বোল্ড হিরো', en: 'Bold Hero', hint: 'প্রার্থীর নাম ও প্রতীকে গুরুত্ব' },
+    { id: 'compact_print', bn: 'কম্প্যাক্ট প্রিন্ট প্রো', en: 'Compact Print Pro', hint: 'ছোট জায়গায় প্রিন্ট-উপযোগী' },
+  ];
   const [designAspect, setDesignAspect] = useState(1.5);
   const [templateLayout, setTemplateLayout] = useState(DEFAULT_TEMPLATE_LAYOUT);
   const designRef = useRef<HTMLDivElement>(null);
@@ -355,12 +363,12 @@ export default function App() {
       await window.api.rpc('save_candidate', {
         ...(editingCandidateId ? { id: editingCandidateId } : {}), name: candName, position: candPos, symbol_name: symbolName,
         slogan_top: sloganTop, election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
-        template_path: templatePath, template_layout: JSON.stringify(templateLayout)
+        template_path: templatePath, template_layout: JSON.stringify({ ...templateLayout, template_id: templateId })
       });
       const wasEditing = !!editingCandidateId;
       setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop('');
       setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setElectionDate('');
-      setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT);
+      setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); setTemplateId('modern_sidebar');
       setStatus({ type: 'ok', text: wasEditing ? 'প্রার্থীর তথ্য আপডেট হয়েছে!' : 'প্রার্থী প্রোফাইল সফলভাবে সেভ হয়েছে!' });
       await loadAll();
     } catch (e: any) {
@@ -498,6 +506,7 @@ export default function App() {
     setTemplatePath(c.template_path || '');
     try {
       const saved = JSON.parse(c.template_layout || '{}');
+      setTemplateId(builtinTemplates.some(t => t.id === saved.template_id) ? saved.template_id : 'modern_sidebar');
       setTemplateLayout(Object.fromEntries(
         Object.entries(DEFAULT_TEMPLATE_LAYOUT).map(([key, fallback]) => [
           key, { ...fallback, ...(saved[key] || {}) }
@@ -917,6 +926,18 @@ export default function App() {
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রতীকের নাম", "Symbol Name")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder="প্রতীকের নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("উপরের স্লোগান", "Header Slogan")}<input value={sloganTop} onChange={e => setSloganTop(e.target.value)} placeholder="স্লোগান লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <div className="sm:col-span-2 space-y-2">
+                <div className="flex items-center justify-between gap-3"><span className="text-xs font-semibold text-slate-300">{tr('বিল্ট-ইন স্লিপ টেমপ্লেট', 'Built-in slip templates')}</span><span className="text-[11px] text-slate-500">{tr('একই প্রার্থী ফর্ম, পাঁচটি ডিজাইন', 'One candidate form, five designs')}</span></div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                  {builtinTemplates.map((template, index) => (
+                    <button type="button" key={template.id} onClick={() => { setTemplateId(template.id); setTemplatePath(''); }} className={`template-choice text-left rounded-xl border p-3 transition ${templateId === template.id && !templatePath ? 'is-selected' : ''}`}>
+                      <span className={`template-swatch swatch-${index + 1}`} aria-hidden="true"><i/><i/><i/></span>
+                      <span className="block text-sm font-semibold">{tr(template.bn, template.en)}</span>
+                      <span className="block text-[11px] opacity-75 mt-1">{template.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setPhotoPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রার্থীর ছবি নির্বাচন', 'Select candidate photo')}<br/><span className="text-xs text-emerald-300">{photoPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No photo selected')}</span></button>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setSymbolPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রতীকের ছবি নির্বাচন', 'Select symbol image')}<br/><span className="text-xs text-emerald-300">{symbolPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No image selected')}</span></button>
               <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
@@ -1009,7 +1030,7 @@ export default function App() {
                 )}
               </div>
               <button onClick={handleSaveCandidate} className="sm:col-span-2 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-sm text-white">{editingCandidateId ? tr('পরিবর্তন সংরক্ষণ করুন', 'Save changes') : tr('প্রার্থী সেভ করুন', 'Save candidate')}</button>
-              {editingCandidateId && <button onClick={() => { setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop(''); setElectionDate(''); setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); }} className="sm:col-span-2 text-xs text-slate-400 hover:text-white">সম্পাদনা বাতিল</button>}
+              {editingCandidateId && <button onClick={() => { setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop(''); setElectionDate(''); setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); setTemplateId('modern_sidebar'); }} className="sm:col-span-2 text-xs text-slate-400 hover:text-white">সম্পাদনা বাতিল</button>}
             </div>
 
             <div className="space-y-3">
