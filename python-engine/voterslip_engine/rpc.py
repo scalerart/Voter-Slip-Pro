@@ -2,6 +2,7 @@ import os
 import shutil
 import hashlib
 import json
+import re
 from pathlib import Path
 import fitz
 from PIL import Image
@@ -9,7 +10,7 @@ from .db import (
     init_db, get_conn, CROPS_DIR, get_setting, set_setting, APP_DIR,
     backup_database, restore_database,
 )
-from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples
+from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples, _serial_sort_value
 from .generate import generate_slips_pdf, generate_batch_pdfs
 
 init_db()
@@ -110,15 +111,59 @@ def handle_request(method: str, params: dict):
                      WHERE c.import_id=i.id AND TRIM(COALESCE(c.original_serial, '')) <> '') AS serial_verified_count,
                     (SELECT COUNT(*) FROM voter_crops c
                      WHERE c.import_id=i.id AND TRIM(COALESCE(c.original_serial, '')) = '') AS serial_unverified_count,
-                    (SELECT COUNT(*) FROM (
-                        SELECT original_serial FROM voter_crops c
-                        WHERE c.import_id=i.id AND TRIM(COALESCE(c.original_serial, '')) <> ''
-                        GROUP BY original_serial HAVING COUNT(*) > 1
-                    )) AS duplicate_serial_count
+                    0 AS duplicate_serial_count
                 FROM imports i
                 ORDER BY union_name, ward, polling_center, gender, id DESC
             """).fetchall()
-            return [dict(r) for r in rows]
+            result = [dict(r) for r in rows]
+            # Compare normalized numeric serials, so 01, ০০১ and 0001 are equivalent.
+            for item in result:
+                serials = [row[0] for row in conn.execute(
+                    "SELECT original_serial FROM voter_crops WHERE import_id=? AND TRIM(COALESCE(original_serial,''))<>''",
+                    (item["id"],),
+                )]
+                values = [_serial_sort_value(value) for value in serials]
+                counts = {}
+                for value in values:
+                    if value is not None:
+                        counts[value] = counts.get(value, 0) + 1
+                item["duplicate_serial_count"] = sum(1 for count in counts.values() if count > 1)
+            return result
+
+    if method == "get_import_crops":
+        import_id = int(params["import_id"])
+        limit = max(1, min(250, int(params.get("limit", 100))))
+        offset = max(0, int(params.get("offset", 0)))
+        with get_conn() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM voter_crops WHERE import_id=?", (import_id,)).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, page_num, slot_index, original_serial, manual_adjusted "
+                "FROM voter_crops WHERE import_id=? ORDER BY slot_index LIMIT ? OFFSET ?",
+                (import_id, limit, offset),
+            ).fetchall()
+        return {"items": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+    if method == "update_crop_serial":
+        crop_id = int(params["crop_id"])
+        serial = str(params.get("serial", "")).strip()
+        numeric = _serial_sort_value(serial)
+        if numeric is None or numeric < 1 or not re.fullmatch(r"[০-৯0-9]{1,8}", serial):
+            raise ValueError("সিরিয়াল ১–৮ ডিজিটের বাংলা অথবা ইংরেজি সংখ্যা হতে হবে")
+        with get_conn() as conn:
+            row = conn.execute("SELECT id, import_id FROM voter_crops WHERE id=?", (crop_id,)).fetchone()
+            if not row:
+                raise ValueError("ভোটারের রেকর্ড পাওয়া যায়নি")
+            import_id = int(row["import_id"])
+            for other in conn.execute("SELECT id, original_serial FROM voter_crops WHERE import_id=? AND id<>?", (import_id, crop_id)):
+                if _serial_sort_value(other["original_serial"]) == numeric:
+                    raise ValueError("এই তালিকায় একই সংখ্যামানের সিরিয়াল আগে থেকেই আছে")
+            conn.execute("UPDATE voter_crops SET original_serial=? WHERE id=?", (serial, crop_id))
+            # Reindex atomically so normal export and cut-stack follow corrected serial order.
+            rows = conn.execute("SELECT id, original_serial, page_num FROM voter_crops WHERE import_id=?", (import_id,)).fetchall()
+            ordered = sorted(rows, key=lambda r: (_serial_sort_value(r["original_serial"]) or 10**12, int(r["page_num"]), int(r["id"])))
+            conn.execute("UPDATE voter_crops SET slot_index = -id WHERE import_id=?", (import_id,))
+            conn.executemany("UPDATE voter_crops SET slot_index=? WHERE id=?", [(idx, int(r["id"])) for idx, r in enumerate(ordered)])
+        return {"updated": True, "crop_id": crop_id, "serial": serial, "reindexed": True}
 
     if method == "update_import_metadata":
         import_id = int(params["import_id"])
@@ -129,29 +174,19 @@ def handle_request(method: str, params: dict):
             str(params.get("ward", "")).strip(),
             str(params.get("polling_center", "")).strip(),
             str(params.get("voter_area", "")).strip(),
+            str(params.get("election_date", "")).strip(),
             import_id,
         )
         if not all(values[:4]) or not values[5]:
             raise ValueError("জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড ও ভোটার এলাকা পূরণ করুন")
         with get_conn() as conn:
             cur = conn.execute(
-                "UPDATE imports SET district=?, upazila=?, union_name=?, ward=?, polling_center=?, voter_area=? WHERE id=?",
+                "UPDATE imports SET district=?, upazila=?, union_name=?, ward=?, polling_center=?, voter_area=?, election_date=? WHERE id=?",
                 values,
             )
             if cur.rowcount != 1:
                 raise ValueError("নির্বাচিত ভোটার তালিকা পাওয়া যায়নি")
         return {"updated": True, "import_id": import_id}
-
-    if method == "get_import_crops":
-        import_id = int(params["import_id"])
-        with get_conn() as conn:
-            rows = conn.execute(
-                "SELECT id, page_num, slot_index, original_serial, crop_geometry, "
-                "manual_adjusted, image_path FROM voter_crops "
-                "WHERE import_id=? ORDER BY page_num ASC, slot_index ASC",
-                (import_id,)
-            ).fetchall()
-        return [dict(row) for row in rows]
 
     if method == "update_crop_geometry":
         """Persist crop coordinates only; never create per-voter image files."""
@@ -253,6 +288,7 @@ def handle_request(method: str, params: dict):
             crop_left_pct=float(params.get("crop_left_pct", 0.025)),
             crop_right_pct=float(params.get("crop_right_pct", 0.025)),
             auto_trim_crop=bool(params.get("auto_trim_crop", True)),
+            election_date=str(params.get("election_date", "")).strip(),
         )
 
     if method == "get_candidates":

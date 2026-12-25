@@ -5,6 +5,7 @@ import time
 import tempfile
 import unicodedata
 import html
+from collections import OrderedDict
 from functools import lru_cache
 from PIL import Image
 import fitz
@@ -401,6 +402,9 @@ def generate_slips_pdf(
         # seemingly-complete PDF at the final destination.
         fd, temp_path = tempfile.mkstemp(prefix=".voterslip-", suffix=".tmp.pdf", dir=os.path.dirname(os.path.abspath(output_path)))
         os.close(fd)
+        page_image_cache = OrderedDict()
+        page_image_cache_bytes = 0
+        page_image_cache_limit = 256 * 1024 * 1024
         try:
             c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1)
             c.setTitle(f"VoterSlips - {cand['name']}")
@@ -410,15 +414,18 @@ def generate_slips_pdf(
             ward_text = _normalize_pdf_text(imp["ward"] if ward_override is None else ward_override)
             area_text = _normalize_pdf_text(imp["voter_area"] if voter_area_override is None else voter_area_override)
             center_text = _normalize_pdf_text((imp["polling_center"] or "") if polling_center is None else polling_center)
-            election_date_text = _format_bangla_date(
-                cand["election_date"] if "election_date" in cand.keys() else ""
-            )
+            saved_list_date = imp["election_date"] if "election_date" in imp.keys() else ""
+            candidate_date = cand["election_date"] if "election_date" in cand.keys() else ""
+            election_date_text = _format_bangla_date(saved_list_date or candidate_date)
             quality_dpi = int(quality_dpi)
             if quality_dpi not in {75, 100, 150, 200, 300}:
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
-            cached_page_no = None
-            cached_page_image = None
+            # Cut & Stack revisits several source pages in an interleaved order.
+            # A small byte-bounded LRU prevents re-rendering the same PDF page
+            # once for every stack position while keeping RAM bounded.
             for idx, row in enumerate(crops_cursor):
+                voter_image = None
+                voter_reader = None
                 voter_serial = str(row["original_serial"] or "") if metadata_mode else ""
                 if metadata_mode:
                     geometry = json.loads(row["crop_geometry"] or "{}")
@@ -427,22 +434,30 @@ def generate_slips_pdf(
                         raise ValueError(f"মূল PDF পৃষ্ঠা পাওয়া যায়নি: {row['page_num']}")
                     source_page = source_doc[page_no]
                     page_rect = source_page.rect
-                    # Render each source page once, then crop all voters on that page
-                    # from the in-memory raster. This avoids 1,860 separate MuPDF
-                    # renders and JPEG encodes for a typical 1,860-voter PDF.
-                    if cached_page_no != page_no:
-                        if cached_page_image is not None:
-                            cached_page_image.close()
+                    # Reuse page rasters across Cut & Stack's interleaved order.
+                    # At most 256 MiB of decoded page pixels remain resident.
+                    page_image = page_image_cache.pop(page_no, None)
+                    if page_image is not None:
+                        page_image_cache[page_no] = page_image
+                        page_image_is_cached = True
+                    else:
                         page_pix = source_page.get_pixmap(
                             matrix=_page_render_matrix(page_rect, quality_dpi),
                             alpha=False, annots=False
                         )
-                        cached_page_image = Image.frombytes(
+                        page_image = Image.frombytes(
                             "RGB", (page_pix.width, page_pix.height), page_pix.samples
                         )
-                        cached_page_no = page_no
                         del page_pix
-                    page_image = cached_page_image
+                        page_image_bytes = page_image.width * page_image.height * 3
+                        page_image_is_cached = page_image_bytes <= page_image_cache_limit
+                        if page_image_is_cached:
+                            while page_image_cache and page_image_cache_bytes + page_image_bytes > page_image_cache_limit:
+                                _, evicted = page_image_cache.popitem(last=False)
+                                page_image_cache_bytes -= evicted.width * evicted.height * 3
+                                evicted.close()
+                            page_image_cache[page_no] = page_image
+                            page_image_cache_bytes += page_image_bytes
                     px0 = max(0, int(round(page_image.width * float(geometry.get("x", 0)))))
                     py0 = max(0, int(round(page_image.height * float(geometry.get("y", 0)))))
                     px1 = min(page_image.width, int(round(page_image.width * (float(geometry.get("x", 0)) + float(geometry.get("w", 1))))))
@@ -451,6 +466,8 @@ def generate_slips_pdf(
                         raise ValueError(f"ভোটার {idx + 1}-এর ক্রপ সীমানা ভুল")
                     voter_image = page_image.crop((px0, py0, px1, py1))
                     voter_reader = ImageReader(voter_image)
+                    if not page_image_is_cached:
+                        page_image.close()
                 else:
                     voter_reader = row["image_path"]
                 slot = idx % per_page
@@ -477,6 +494,10 @@ def generate_slips_pdf(
                     voter_x, voter_y, voter_w, voter_h = boxes["voter"]
                     c.drawImage(voter_reader, voter_x, voter_y, width=voter_w, height=voter_h,
                                 preserveAspectRatio=True, anchor='c', mask='auto')
+                    if voter_image is not None:
+                        voter_image.close()
+                        voter_image = None
+                        voter_reader = None
                     c.setFillColorRGB(0, 0, 0)
                     for key, label, value in (
                         ("center", "ভোট কেন্দ্র:", center_text),
@@ -504,6 +525,10 @@ def generate_slips_pdf(
                         c, template_id, x, y, w, h, voter_reader, photo_reader, symbol_reader,
                         cand, center_text, area_text, ward_text, election_date_text, voter_serial, font_name
                     )
+                    if voter_image is not None:
+                        voter_image.close()
+                        voter_image = None
+                        voter_reader = None
                     continue
 
                 c.setLineWidth(0.75)
@@ -563,6 +588,13 @@ def generate_slips_pdf(
                 crop_w = w - left_col_w - 6
                 crop_h = strip_y - y - 6
                 c.drawImage(voter_reader, crop_x, crop_y, width=crop_w, height=crop_h, preserveAspectRatio=True, anchor='c')
+                if voter_image_buffer is not None:
+                    voter_image_buffer.close()
+                    voter_image_buffer = None
+                if voter_image is not None:
+                    voter_image.close()
+                    voter_image = None
+                    voter_reader = None
     
                 c.setLineWidth(0.4)
                 c.line(x + left_col_w, y, x + left_col_w, header_y)
@@ -583,8 +615,9 @@ def generate_slips_pdf(
                 pass
             raise
         finally:
-            if cached_page_image is not None:
-                cached_page_image.close()
+            for cached_image in page_image_cache.values():
+                cached_image.close()
+            page_image_cache.clear()
             if source_doc is not None:
                 source_doc.close()
         elapsed = round(time.perf_counter() - t0, 2)

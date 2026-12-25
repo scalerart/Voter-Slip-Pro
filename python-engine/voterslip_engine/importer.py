@@ -291,7 +291,7 @@ def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_co
 def import_voter_pdf(
     file_path: str, district: str, upazila: str, union_name: str, ward: str,
     polling_center: str, voter_area: str, gender: str, cols: int = 0, rows: int = 0,
-    skip_first_page: bool = True, dpi: int = 155,
+    skip_first_page: bool = True, dpi: int = 155, election_date: str = "",
     margin_top_pct: float = 0.08, margin_bottom_pct: float = 0.06,
     margin_left_pct: float = 0.03, margin_right_pct: float = 0.03,
     crop_top_pct: float = 0.03, crop_bottom_pct: float = 0.03,
@@ -379,10 +379,10 @@ def import_voter_pdf(
                 shutil.copy2(source, archived_source)
             cur = conn.execute(
                 "INSERT INTO imports (file_hash, file_name, district, upazila, union_name, ward, "
-                "polling_center, voter_area, gender, total_pages, total_crops, source_path) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                "polling_center, voter_area, gender, total_pages, total_crops, source_path, election_date) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
                 (file_hash, source.name, district, upazila, union_name, ward, polling_center,
-                 voter_area, gender, total_pages, str(archived_source))
+                 voter_area, gender, total_pages, str(archived_source), str(election_date or "").strip())
             )
             import_id = cur.lastrowid
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileUp, Users, Printer, Trash2, CheckCircle2, Layers,
   Search, FolderOpen, Zap, ShieldCheck, Grid2X2, AlertTriangle, CheckSquare, Square, MapPin,
-  Download, SlidersHorizontal, Eye, X, Edit3
+  Download, SlidersHorizontal, Eye, X, Edit3, Database, LayoutTemplate
 } from 'lucide-react';
 
 declare global {
@@ -76,7 +76,7 @@ function SuggestionInput({
 }
 
 export default function App() {
-  const [tab, setTab] = useState<'import' | 'locations' | 'candidates' | 'generate' | 'settings'>('import');
+  const [tab, setTab] = useState<'dashboard' | 'import' | 'locations' | 'database' | 'candidates' | 'generate' | 'settings'>('dashboard');
   const [uiLang, setUiLang] = useState<'bn' | 'en'>(() => (localStorage.getItem('voterslip-language') === 'en' ? 'en' : 'bn'));
   const [uiFont, setUiFont] = useState(() => localStorage.getItem('voterslip-ui-font') || 'Noto Sans Bengali');
   const tr = (bn: string, en: string) => uiLang === 'bn' ? bn : en;
@@ -98,6 +98,13 @@ export default function App() {
   const [ward, setWard] = useState('৭');
   const [pollingCenter, setPollingCenter] = useState('');
   const [voterArea, setVoterArea] = useState('চর বগা');
+  const [importElectionDate, setImportElectionDate] = useState('');
+  const [voterRows, setVoterRows] = useState<any[]>([]);
+  const [voterTotal, setVoterTotal] = useState(0);
+  const [voterOffset, setVoterOffset] = useState(0);
+  const [voterLimit] = useState(100);
+  const [editingSerialId, setEditingSerialId] = useState<number | null>(null);
+  const [editingSerialValue, setEditingSerialValue] = useState('');
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [skipFirstPage, setSkipFirstPage] = useState(true);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -226,6 +233,7 @@ export default function App() {
         setWard(imps[0].ward || '');
         setPollingCenter(imps[0].polling_center || '');
         setVoterArea(imps[0].voter_area || '');
+        setImportElectionDate(imps[0].election_date || '');
         setCenterOverride(imps[0].polling_center || '');
         setAreaOverride(imps[0].voter_area || '');
         setWardOverride(imps[0].ward || '');
@@ -320,7 +328,7 @@ export default function App() {
     try {
       await window.api.rpc('update_import_metadata', {
         import_id: selImport, district, upazila, union_name: unionName,
-        ward, polling_center: pollingCenter, voter_area: voterArea
+        ward, polling_center: pollingCenter, voter_area: voterArea, election_date: importElectionDate
       });
       await loadAll();
       setCenterOverride(pollingCenter);
@@ -345,7 +353,7 @@ export default function App() {
       const res = await window.api.rpc('import_pdf', {
         file_path: pdfPath, district, upazila, union_name: unionName,
         ward, polling_center: pollingCenter, voter_area: voterArea,
-        gender, cols: 0, rows: 0, skip_first_page: skipFirstPage, dpi: 155
+        gender, cols: 0, rows: 0, skip_first_page: skipFirstPage, dpi: 155, election_date: importElectionDate
       });
       setStatus({ type: res.duplicate ? 'warn' : 'ok', text: res.message });
       await loadAll();
@@ -520,6 +528,7 @@ export default function App() {
 
   const selectedImpObj = imports.find(i => i.id === selImport);
   const selectedCandObj = candidates.find(c => c.id === selCandidate);
+  const selectedImportObj = imports.find(i => i.id === selImport);
   const [selectedTemplateAspect, setSelectedTemplateAspect] = useState(0);
   useEffect(() => {
     let active = true;
@@ -589,7 +598,36 @@ export default function App() {
       setWard(imp.ward || '');
       setPollingCenter(imp.polling_center || '');
       setVoterArea(imp.voter_area || '');
+      setImportElectionDate(imp.election_date || '');
     }
+  };
+
+  const loadVoterRows = async (importId: number, offset = 0) => {
+    if (!importId) { setVoterRows([]); setVoterTotal(0); return; }
+    try {
+      const result = await window.api.rpc('get_import_crops', { import_id: importId, limit: voterLimit, offset });
+      setVoterRows(result?.items || []);
+      setVoterTotal(result?.total || 0);
+      setVoterOffset(offset);
+    } catch (e: any) {
+      setStatus({ type: 'err', text: tr('ভোটার ডেটাবেস লোড হয়নি: ', 'Could not load voter database: ') + e.message });
+    }
+  };
+  useEffect(() => {
+    if (tab === 'database' && selImport) loadVoterRows(selImport, voterOffset);
+  }, [tab, selImport, voterOffset]);
+
+  const saveVoterSerial = async (cropId: number) => {
+    try {
+      setBusy(true);
+      await window.api.rpc('update_crop_serial', { crop_id: cropId, serial: editingSerialValue });
+      setEditingSerialId(null);
+      await loadVoterRows(selImport, voterOffset);
+      await loadAll();
+      setStatus({ type: 'ok', text: tr('ভোটারের সিরিয়াল সংশোধন ও পুনর্বিন্যাস হয়েছে।', 'Voter serial corrected and records re-ordered.') });
+    } catch (e: any) {
+      setStatus({ type: 'err', text: tr('সিরিয়াল আপডেট হয়নি: ', 'Serial update failed: ') + e.message });
+    } finally { setBusy(false); }
   };
 
   const handleDesignPointerDown = (event: React.PointerEvent, layer: TemplateLayer) => {
@@ -634,7 +672,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg text-white">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.4.0</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.5.0</span>
               </div>
               <p className="text-xs text-slate-400">Polling-Center & Batch Suite</p>
             </div>
@@ -642,10 +680,12 @@ export default function App() {
 
           <nav className="space-y-2">
             {[
+              { id: 'dashboard', label: tr('ড্যাশবোর্ড', 'Dashboard'), icon: Grid2X2 },
               { id: 'import', label: tr('ভোটার তালিকা ইম্পোর্ট', 'Voter List Import'), icon: FileUp },
               { id: 'locations', label: tr('জেলা / উপজেলা / কেন্দ্র', 'District / Area Hierarchy'), icon: MapPin },
-              { id: 'candidates', label: tr('প্রার্থী প্রোফাইল', 'Candidate Profiles'), icon: Users },
-              { id: 'generate', label: tr('স্লিপ ও ব্যাচ PDF', 'Slip & Batch PDF'), icon: Printer },
+              { id: 'database', label: tr('ভোটার ডেটাবেস সম্পাদনা', 'Voter Database'), icon: Database },
+              { id: 'candidates', label: tr('প্রার্থী ও টেমপ্লেট ডিজাইনার', 'Candidates & Template Designer'), icon: LayoutTemplate },
+              { id: 'generate', label: tr('স্লিপ তৈরি / প্রিন্ট ও এক্সপোর্ট', 'Create Slips / Print & Export'), icon: Printer },
               { id: 'settings', label: tr('সেটিংস ও ব্যাকআপ', 'Settings & Backup'), icon: SlidersHorizontal },
             ].map(item => {
               const Icon = item.icon;
@@ -726,6 +766,22 @@ export default function App() {
         <datalist id="center-options">{geoOptions.center.map(v => <option key={v} value={v} />)}</datalist>
         <datalist id="area-options">{geoOptions.area.map(v => <option key={v} value={v} />)}</datalist>
 
+        {tab === 'dashboard' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div><h2 className="text-2xl font-bold text-white">{tr('VoterSlip Pro ড্যাশবোর্ড', 'VoterSlip Pro Dashboard')}</h2><p className="text-sm text-slate-400">{tr('আপনার সংরক্ষিত ভোটার তালিকা, প্রার্থী এবং স্লিপ তৈরির সারসংক্ষেপ।', 'Overview of imported voter lists, candidates and slip production.')}</p></div>
+              <button onClick={() => setTab('import')} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">{tr('নতুন PDF Import', 'Import a PDF')}</button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[[tr('সংরক্ষিত তালিকা', 'Saved lists'), stats.imports, 'text-sky-500'],[tr('মোট ভোটার স্লিপ', 'Total voter slips'), stats.crops, 'text-emerald-500'],[tr('প্রার্থী প্রোফাইল', 'Candidate profiles'), stats.candidates, 'text-amber-500']].map(([label,value,color]: any) => <div key={label} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div className="text-xs text-slate-400">{label}</div><div className={`mt-2 text-3xl font-bold ${color}`}>{Number(value).toLocaleString()}</div></div>)}
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold text-white">{tr('সর্বশেষ Import করা তালিকা', 'Recent imported lists')}</h3><button onClick={() => setTab('database')} className="text-xs text-emerald-400 hover:text-emerald-300">{tr('ডেটাবেস দেখুন', 'Open database')}</button></div>
+              <div className="space-y-2">{imports.slice(0,6).map(item => <button key={item.id} onClick={() => { selectImport(item.id); setTab('database'); setVoterOffset(0); }} className="w-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 text-left hover:border-emerald-500/40"><span><span className="block text-sm font-medium text-slate-100">{item.union_name} · {tr('ওয়ার্ড', 'Ward')} {item.ward}</span><span className="block text-xs text-slate-500">{item.district} / {item.upazila} · {item.polling_center || item.voter_area}</span></span><span className="text-sm font-semibold text-emerald-400">{Number(item.total_crops).toLocaleString()} {tr('জন', 'voters')}</span></button>)}{!imports.length && <p className="py-8 text-center text-sm text-slate-500">{tr('এখনো কোনো তালিকা Import করা হয়নি।', 'No voter lists imported yet.')}</p>}</div>
+            </div>
+          </div>
+        )}
+
         {tab === 'import' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
@@ -749,6 +805,7 @@ export default function App() {
                 <option value="male">{tr('পুরুষ ভোটার', 'Male voters')}</option>
                 <option value="female">{tr('মহিলা ভোটার', 'Female voters')}</option>
               </select></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('নির্বাচনের তারিখ', 'Election date')}<input type="date" value={importElectionDate} onChange={e => setImportElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <div className="col-span-1 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200 flex items-center">PDF layout auto-detect · কলাম ও সারি স্বয়ংক্রিয় শনাক্ত</div>
               <div className="sm:col-span-2 xl:col-span-3 rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
@@ -863,6 +920,48 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {tab === 'database' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold text-white">{tr('ভোটার ডেটাবেস', 'Voter Database')}</h2>
+                <p className="text-sm text-slate-400">{tr('Import করা তালিকার সিরিয়াল দেখুন, সংশোধন করুন এবং পুনর্বিন্যাস করুন।', 'Review and correct imported voter serials; exports follow the corrected order.')}</p>
+              </div>
+              <select value={selImport} onChange={e => { const id = Number(e.target.value); selectImport(id); setVoterOffset(0); }} className="min-w-64 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm">
+                {imports.map(i => <option key={i.id} value={i.id}>{i.union_name} · {tr('ওয়ার্ড', 'Ward')} {i.ward} · {i.total_crops} {tr('জন', 'voters')}</option>)}
+              </select>
+            </div>
+            {(() => { const current = imports.find(i => i.id === selImport); return current ? (
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <div><div className="text-xs text-slate-500">{tr('জেলা / উপজেলা', 'District / Upazila')}</div><div>{current.district} / {current.upazila}</div></div>
+                <div><div className="text-xs text-slate-500">{tr('ইউনিয়ন / ওয়ার্ড', 'Union / Ward')}</div><div>{current.union_name} / {current.ward}</div></div>
+                <div><div className="text-xs text-slate-500">{tr('ভোট কেন্দ্র', 'Polling centre')}</div><div>{current.polling_center || '—'}</div></div>
+                <div><div className="text-xs text-slate-500">{tr('ভোটার এলাকা / তারিখ', 'Voter area / Date')}</div><div>{current.voter_area} / {current.election_date || '—'}</div></div>
+              </div>
+            ) : <div className="rounded-xl border border-slate-800 p-5 text-slate-400">{tr('প্রথমে PDF Import করুন।', 'Import a voter PDF first.')}</div>; })()}
+            {!!selImport && <button onClick={() => setTab('import')} className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm font-medium text-sky-200 hover:bg-sky-500/15">{tr('এই তালিকার জেলা, উপজেলা, কেন্দ্র, এলাকা, ওয়ার্ড ও নির্বাচনের তারিখ সম্পাদনা করুন', 'Edit this list’s district, upazila, centre, area, ward and election date')}</button>}
+            <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/60">
+              <table className="w-full min-w-[600px] text-sm">
+                <thead className="bg-slate-900 text-slate-400"><tr><th className="p-3 text-left">{tr('সিরিয়াল', 'Serial')}</th><th className="p-3 text-left">{tr('PDF পৃষ্ঠা', 'PDF page')}</th><th className="p-3 text-left">{tr('অবস্থা', 'Status')}</th><th className="p-3 text-right">{tr('সম্পাদনা', 'Edit')}</th></tr></thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {voterRows.map(row => <tr key={row.id}>
+                    <td className="p-3 font-semibold text-slate-100">{editingSerialId === row.id ? <input autoFocus value={editingSerialValue} onChange={e => setEditingSerialValue(e.target.value)} className="w-36 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1.5" /> : row.original_serial || '—'}</td>
+                    <td className="p-3 text-slate-400">{row.page_num}</td>
+                    <td className="p-3 text-xs text-emerald-300">{row.manual_adjusted ? tr('ম্যানুয়ালি সমন্বয়', 'Manually adjusted') : tr('স্বয়ংক্রিয়', 'Automatic')}</td>
+                    <td className="p-3 text-right">{editingSerialId === row.id ? <div className="inline-flex gap-2"><button disabled={busy} onClick={() => saveVoterSerial(row.id)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs text-white">{tr('সেভ', 'Save')}</button><button onClick={() => setEditingSerialId(null)} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs">{tr('বাতিল', 'Cancel')}</button></div> : <button onClick={() => { setEditingSerialId(row.id); setEditingSerialValue(row.original_serial || ''); }} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:border-emerald-500"><Edit3 size={13} className="mr-1 inline"/>{tr('সিরিয়াল সম্পাদনা', 'Edit serial')}</button>}</td>
+                  </tr>)}
+                  {!voterRows.length && <tr><td colSpan={4} className="p-8 text-center text-slate-500">{tr('কোনো রেকর্ড পাওয়া যায়নি।', 'No voter records found.')}</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
+              <span>{voterTotal.toLocaleString()} {tr('জন ভোটার', 'voters')} · {voterOffset + 1}–{Math.min(voterOffset + voterRows.length, voterTotal)}</span>
+              <div className="flex gap-2"><button disabled={voterOffset <= 0} onClick={() => setVoterOffset(Math.max(0, voterOffset - voterLimit))} className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">{tr('আগের', 'Previous')}</button><button disabled={voterOffset + voterLimit >= voterTotal} onClick={() => setVoterOffset(voterOffset + voterLimit)} className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">{tr('পরের', 'Next')}</button></div>
+            </div>
+            <p className="text-xs text-slate-500">{tr('নোট: এখানে মূল PDF-এর ভোটার ইমেজ অপরিবর্তিত থাকে; সিরিয়াল সংশোধন করলে Normal ও Cut & Stack Export নতুন ক্রম অনুসরণ করবে। নাম/ঠিকানা OCR করে পরিবর্তন করার ফিচার এখনো নেই।', 'Note: the original voter image remains unchanged. Corrected serials reorder both normal and cut-and-stack exports. Editing names/addresses via OCR is not included yet.')}</p>
           </div>
         )}
 
@@ -1152,7 +1251,7 @@ export default function App() {
                         ['center', `ভোট কেন্দ্র: ${centerOverride || '—'}`],
                         ['area', `ভোটার এলাকা: ${areaOverride || '—'}`],
                         ['ward', `ওয়ার্ড নং: ${wardOverride || '—'}`],
-                        ['date', `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedCandObj?.election_date || '') || '—'}`]
+                        ['date', `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedImportObj?.election_date || selectedCandObj?.election_date || '') || '—'}`]
                       ] as [TemplateLayer, string][]).map(([layer, text]) => {
                         const box = selectedTemplateLayout[layer];
                         return (
@@ -1169,7 +1268,7 @@ export default function App() {
                       <div className="text-[10px]">{selectedCandObj?.position || 'পদবী'} · {selectedCandObj?.symbol_name || 'নির্বাচনী প্রতীক'}</div>
                       <div className="border-t border-slate-200 mt-2 pt-1 text-[9px]">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} · ওয়ার্ড ${selectedImpObj.ward}` : 'জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড'}</div>
                       <div className="text-[9px]">{centerOverride || 'ভোট কেন্দ্র'} · {areaOverride || 'ভোটার এলাকা'}</div>
-                      <div className="text-[9px]">{wardOverride ? `ওয়ার্ড নং: ${wardOverride}` : 'ওয়ার্ড নং'} · {selectedCandObj?.election_date ? `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedCandObj.election_date)}` : 'ভোট গ্রহণের তারিখ'}</div>
+                      <div className="text-[9px]">{wardOverride ? `ওয়ার্ড নং: ${wardOverride}` : 'ওয়ার্ড নং'} · {(selectedImportObj?.election_date || selectedCandObj?.election_date) ? `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedImportObj?.election_date || selectedCandObj?.election_date || '')}` : 'ভোট গ্রহণের তারিখ'}</div>
                       <div className="mt-2 border border-dashed border-slate-400 p-2 text-[9px]">মূল ভোটার তথ্যের ক্রপ এই অংশে থাকবে</div>
                     </div>
                   )}

@@ -45,6 +45,47 @@ class EngineValidationTests(unittest.TestCase):
                 pdf.save()
                 self.assertGreater(os.path.getsize(output), 500)
 
+    def test_serial_normalization_accepts_variable_zero_padding_and_scripts(self):
+        from voterslip_engine.importer import _serial_sort_value
+        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "01", "001", "0001", "00001", "000001"):
+            self.assertEqual(_serial_sort_value(serial), 1)
+        self.assertEqual(_serial_sort_value("০০১২৫"), 125)
+        self.assertEqual(_serial_sort_value("000125"), 125)
+
+    def test_voter_serial_edit_blocks_numeric_duplicates_and_reindexes(self):
+        from voterslip_engine.rpc import handle_request
+        with tempfile.TemporaryDirectory() as d:
+            db_path = os.path.join(d, "test.db")
+            with patch.object(db, "DB_PATH", db_path):
+                db.init_db()
+                with db.get_conn() as conn:
+                    cur = conn.execute(
+                        "INSERT INTO imports (file_hash,file_name,district,upazila,union_name,ward,voter_area,gender,total_pages,total_crops) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        ("a"*64,"sample.pdf","জেলা","উপজেলা","ইউনিয়ন","১","এলাকা","male",3,2),
+                    )
+                    import_id = cur.lastrowid
+                    conn.executemany(
+                        "INSERT INTO voter_crops (import_id,page_num,slot_index,image_path,original_serial) VALUES (?,?,?,?,?)",
+                        [(import_id,3,1,"","০০১"),(import_id,3,2,"","০০২")],
+                    )
+                meta = handle_request("update_import_metadata", {
+                    "import_id": import_id, "district": "জেলা", "upazila": "উপজেলা",
+                    "union_name": "ইউনিয়ন", "ward": "১", "polling_center": "কেন্দ্র",
+                    "voter_area": "এলাকা", "election_date": "2026-12-30",
+                })
+                self.assertTrue(meta["updated"])
+                with db.get_conn() as conn:
+                    saved_date = conn.execute("SELECT election_date FROM imports WHERE id=?", (import_id,)).fetchone()[0]
+                self.assertEqual(saved_date, "2026-12-30")
+                page = handle_request("get_import_crops", {"import_id": import_id, "limit": 10, "offset": 0})
+                self.assertEqual(page["total"], 2)
+                with self.assertRaises(ValueError):
+                    handle_request("update_crop_serial", {"crop_id": page["items"][1]["id"], "serial": "0001"})
+                result = handle_request("update_crop_serial", {"crop_id": page["items"][1]["id"], "serial": "০০০৩"})
+                self.assertTrue(result["reindexed"])
+                after = handle_request("get_import_crops", {"import_id": import_id, "limit": 10, "offset": 0})
+                self.assertEqual([row["original_serial"] for row in after["items"]], ["০০১", "০০০৩"])
+
     def test_cut_stack_6up_stacks_into_sequential_bundles(self):
         order = compute_cut_stack_print_indices(870, 6)
         page_one = [index + 1 for index in order[:6]]
@@ -437,6 +478,7 @@ class EngineValidationTests(unittest.TestCase):
                 finally:
                     conn.close()
             self.assertIn("polling_center", import_columns)
+            self.assertIn("election_date", import_columns)
             self.assertIn("template_path", candidate_columns)
             self.assertIn("template_layout", candidate_columns)
             self.assertIn("original_serial", crop_columns)
