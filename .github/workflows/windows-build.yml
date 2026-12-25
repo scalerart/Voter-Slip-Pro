@@ -48,6 +48,12 @@ jobs:
       - name: TypeScript check
         run: npm run typecheck
 
+      - name: Run Python regression tests
+        run: npm run test:python
+
+      - name: Build frontend
+        run: npm run build:web
+
       - name: Build Windows installer
         run: npm run dist:win
 

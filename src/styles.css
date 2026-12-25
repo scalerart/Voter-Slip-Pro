@@ -3,9 +3,9 @@
 @tailwind utilities;
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
-:root{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-synthesis:none;text-rendering:optimizeLegibility;color-scheme:dark;background:#060913}
+:root{--app-font:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-family:var(--app-font);font-synthesis:none;text-rendering:optimizeLegibility;color-scheme:dark;background:#060913}
 html,body,#root{min-height:100%;margin:0}
-body{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.09),transparent 42%),#060913}
+body{font-family:var(--app-font);background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.09),transparent 42%),#060913}
 input,select,textarea,button{font-family:inherit}
 input,select,textarea{transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
 input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(52,211,153,.65);box-shadow:0 0 0 3px rgba(16,185,129,.12)}
@@ -41,3 +41,10 @@ html[data-theme="light"] .text-slate-500{color:#64748b!important}
 html[data-theme="light"] .border-slate-800,html[data-theme="light"] .border-slate-700{border-color:#d7e0ea!important}
 html[data-theme="light"] input,html[data-theme="light"] select,html[data-theme="light"] textarea{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
 html[data-theme="light"] .app-main::-webkit-scrollbar-thumb{background:#cbd5e1;border-color:#f8fafc}
+
+/* Global top-bar controls and accessible surfaces */
+.topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px)}
+.topbar select:focus,.topbar button:focus-visible{outline:2px solid rgba(16,185,129,.65);outline-offset:2px}
+html[data-theme="light"] .topbar{background:rgba(255,255,255,.94)!important;border-color:#d7e0ea!important}
+html[data-theme="light"] .topbar select,html[data-theme="light"] .topbar button{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}

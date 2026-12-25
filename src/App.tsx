@@ -77,7 +77,8 @@ function SuggestionInput({
 
 export default function App() {
   const [tab, setTab] = useState<'import' | 'locations' | 'candidates' | 'generate' | 'settings'>('import');
-  const [uiLang, setUiLang] = useState<'bn' | 'en'>('bn');
+  const [uiLang, setUiLang] = useState<'bn' | 'en'>(() => (localStorage.getItem('voterslip-language') === 'en' ? 'en' : 'bn'));
+  const [uiFont, setUiFont] = useState(() => localStorage.getItem('voterslip-ui-font') || 'Noto Sans Bengali');
   const tr = (bn: string, en: string) => uiLang === 'bn' ? bn : en;
   const [imports, setImports] = useState<any[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
@@ -428,6 +429,16 @@ export default function App() {
     localStorage.setItem('voterslip-theme', themeMode);
   }, [themeMode]);
 
+  useEffect(() => {
+    document.documentElement.lang = uiLang;
+    localStorage.setItem('voterslip-language', uiLang);
+  }, [uiLang]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--app-font', uiFont === 'System UI' ? 'system-ui, Segoe UI, sans-serif' : uiFont === 'Arial' ? 'Arial, sans-serif' : uiFont === 'Segoe UI' ? 'Segoe UI, sans-serif' : "'Noto Sans Bengali', 'Nirmala UI', sans-serif");
+    localStorage.setItem('voterslip-ui-font', uiFont);
+  }, [uiFont]);
+
   const handleSelectPdfFont = async () => {
     const fontPath = await window.api.pickFont();
     if (!fontPath) return;
@@ -668,7 +679,20 @@ export default function App() {
       </aside>
 
       <main className="app-main min-w-0 flex-1 p-4 md:p-6 xl:p-8 overflow-y-auto space-y-6">
-        <div className="flex justify-end"><button onClick={() => setUiLang(uiLang === 'bn' ? 'en' : 'bn')} className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-xs text-emerald-300">{uiLang === 'bn' ? 'English' : 'বাংলা'}</button></div>
+        <div className="topbar flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-3 py-2.5 shadow-sm">
+          <span className="mr-auto text-xs font-semibold tracking-wide text-slate-400">{tr('কর্মক্ষেত্র', 'WORKSPACE')}</span>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            <span>{tr('UI ফন্ট', 'UI font')}</span>
+            <select aria-label={tr('ইন্টারফেস ফন্ট', 'Interface font')} value={uiFont} onChange={e => setUiFont(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200">
+              <option value="Noto Sans Bengali">Noto Sans Bengali</option>
+              <option value="Segoe UI">Segoe UI</option>
+              <option value="Arial">Arial</option>
+              <option value="System UI">System UI</option>
+            </select>
+          </label>
+          <button aria-label={tr('থিম পরিবর্তন', 'Toggle theme')} onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200">{themeMode === 'dark' ? '☀ Light' : '☾ Dark'}</button>
+          <button aria-label={tr('ভাষা পরিবর্তন', 'Switch language')} onClick={() => setUiLang(uiLang === 'bn' ? 'en' : 'bn')} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-emerald-300">{uiLang === 'bn' ? 'English' : 'বাংলা'}</button>
+        </div>
         {status && (
           <div className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-sm ${
             status.type === 'err' ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
