@@ -54,3 +54,9 @@
 - Adds Light/Dark appearance toggle and UI font-family selector.
 - Adds a custom embeddable TrueType (.ttf) font picker for generated PDF text; Noto Sans Bengali remains the bundled fallback.
 - Adds regression tests for padded serial variants and serial-range exports.
+
+
+## 5.3.5 — Windows CI fixes
+- SQLite connections used in context managers now close deterministically, preventing WinError 32 when temporary test databases are removed.
+- Bengali font validation no longer incorrectly requires Pillow's optional RAQM feature on every Windows wheel; it verifies the bundled TTF can be loaded and rendered by Pillow.
+- Added a regression test that deletes a SQLite database immediately after a context-managed connection exits.

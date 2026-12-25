@@ -10,9 +10,23 @@ def ensure_dirs():
     os.makedirs(APP_DIR, exist_ok=True)
     os.makedirs(CROPS_DIR, exist_ok=True)
 
+class ClosingConnection(sqlite3.Connection):
+    """SQLite connection that always closes when used in a `with` block.
+
+    sqlite3.Connection.__exit__ commits/rolls back but does NOT close the
+    connection. Explicit close here prevents Windows file-lock errors when
+    temporary database directories are removed after tests.
+    """
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def get_conn():
     ensure_dirs()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, factory=ClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")

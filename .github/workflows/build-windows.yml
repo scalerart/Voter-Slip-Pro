@@ -29,6 +29,6 @@ jobs:
         run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
-          name: VoterSlip-Pro-Setup-v5.3.4
+          name: VoterSlip-Pro-Setup-v5.3.5
           path: dist-installer/*.exe
           if-no-files-found: error

@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.3.4",
-  "description": "VoterSlip Pro v5.3.4 — verified serial-aware voter PDF import, crop preview and batch slip suite",
+  "version": "5.3.5",
+  "description": "VoterSlip Pro v5.3.5 — Windows SQLite cleanup and portable Bengali font validation fixes",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

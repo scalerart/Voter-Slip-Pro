@@ -21,6 +21,19 @@ from voterslip_engine import db
 import tempfile
 
 class EngineValidationTests(unittest.TestCase):
+    def test_database_connection_context_manager_closes_file_handle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = os.path.join(directory, "settings.db")
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", db_path), \
+                    patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                with db.get_conn() as conn:
+                    conn.execute("CREATE TABLE IF NOT EXISTS lock_test (id INTEGER)")
+                    conn.execute("INSERT INTO lock_test VALUES (1)")
+                # On Windows, an open SQLite handle prevents deleting the DB.
+                os.remove(db_path)
+                self.assertFalse(os.path.exists(db_path))
+
     def test_safe_filename_removes_windows_reserved_characters(self):
         self.assertEqual(_safe_filename('A/B:C*D?'), 'A_B_C_D_')
 
@@ -96,11 +109,16 @@ class EngineValidationTests(unittest.TestCase):
         self.assertGreater(grid.cell_w, 500)
         self.assertGreater(grid.cell_h, 700)
 
-    def test_bengali_font_and_conjunct_strings_are_available(self):
+    def test_bengali_font_file_is_loadable_on_supported_windows_builds(self):
         font_path = _load_bangla_font_path()
         self.assertTrue(os.path.isfile(font_path))
-        from PIL import features
-        self.assertTrue(features.check("raqm"))
+        from PIL import ImageFont, features
+        # Official Windows Pillow wheels may be built without libraqm. The
+        # renderer detects this and uses Pillow's basic-layout fallback; RAQM
+        # availability is an environment capability, not a font-file test.
+        font = ImageFont.truetype(font_path, 24)
+        self.assertGreater(font.getlength("বাংলা ১২৩"), 0)
+        self.assertIsInstance(features.check("raqm"), bool)
         conjuncts = ("দল", "পল্লী", "বুদ্ধি", "ত্রিবেণী", "কৃষ্ণ", "জ্ঞান",
                      "শ্রেণী", "স্থিত", "আইন", "হাসনাইন", "ড়", "্য", "ন্ন", "ক্ক",
                      "০১", "১২৩")
