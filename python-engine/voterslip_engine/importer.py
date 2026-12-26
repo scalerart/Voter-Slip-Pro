@@ -142,7 +142,7 @@ _SERIAL_NAME_ANCHOR = re.compile(
 )
 
 
-def _text_voter_blocks(page):
+def _text_voter_blocks(page, textpage=None):
     """Return complete text-layer voter blocks as (rect, serial).
 
     Text-layer PDFs expose each voter record as a separate text block. Using
@@ -151,7 +151,7 @@ def _text_voter_blocks(page):
     fallback instead.
     """
     found = []
-    for block in page.get_text("blocks"):
+    for block in page.get_text("blocks", textpage=textpage):
         if len(block) < 5:
             continue
         x0, y0, x1, y1, raw_text = block[:5]
@@ -172,6 +172,97 @@ def _text_voter_blocks(page):
         found.append((rect, anchor.group(1)))
     found.sort(key=lambda item: (_serial_sort_value(item[1]) or 10**12, round(item[0].y0, 1), item[0].x0))
     return found
+
+
+def _ocr_voter_cell_specs(page, textpage):
+    """Find 3-column scanned voter cells from OCR serial anchors.
+
+    OCR is only a locator. The crop preserves the full source cell, including
+    lines that Tesseract may not recognize correctly in Bengali scans.
+    """
+    rect = page.rect
+    anchors = []
+    for block in page.get_text("blocks", textpage=textpage):
+        if len(block) < 5:
+            continue
+        x0, y0, x1, y1, raw = block[:5]
+        match = _SERIAL_NAME_ANCHOR.search(str(raw or ""))
+        if match and x1 > x0 and y1 > y0:
+            anchors.append((float(x0), float(y0), match.group(1)))
+    if not anchors:
+        return []
+
+    # These voter lists use three equal printable columns. Keep all three
+    # columns even if OCR only recognizes an anchor in one of them.
+    columns = 3
+    content_left, content_right = rect.width * 0.025, rect.width * 0.975
+    col_width = (content_right - content_left) / columns
+    tolerance = rect.height * 0.018
+    row_centers = []
+    for value in sorted(item[1] for item in anchors):
+        if not row_centers or abs(value - row_centers[-1]) > tolerance:
+            row_centers.append(value)
+        else:
+            row_centers[-1] = (row_centers[-1] + value) / 2
+    gaps = [b-a for a,b in zip(row_centers,row_centers[1:]) if b>a]
+    row_height = sorted(gaps)[len(gaps)//2] if gaps else rect.height * 0.136
+    row_height = max(rect.height * 0.075, min(rect.height * 0.19, row_height))
+    specs = []
+    for x, y, serial in anchors:
+        relative_x = max(0.0, min(rect.width - 0.001, x - rect.x0))
+        col = min(2, int(relative_x / (rect.width / 3)))
+        row_y = min(row_centers, key=lambda value: abs(value-y))
+        next_rows = [value for value in row_centers if value > row_y + tolerance]
+        bottom = min(next_rows[0] - rect.height*0.006, row_y + row_height*0.96) if next_rows else row_y + row_height*0.96
+        top = max(rect.y0, row_y - rect.height*0.012)
+        x0 = content_left + col*col_width + col_width*0.012
+        x1 = content_left + (col+1)*col_width - col_width*0.012
+        clip = fitz.Rect(x0, top, x1, min(rect.y1, max(top+8, bottom)))
+        if not clip.is_empty and not clip.is_infinite:
+            specs.append((clip, serial, False))
+    return specs
+
+
+def _ocr_voter_grid_specs(page, textpage, first_record_page: bool):
+    """Build all expected scanned voter cells and attach OCR serials where found.
+
+    This intentionally keeps unrecognized cells as unverified crops instead of
+    silently dropping a voter when OCR misses one serial or a Bengali glyph.
+    The source-list format is 3 columns, 15 records on the first voter page,
+    and 18 records on subsequent pages.
+    """
+    rect = page.rect
+    anchors = []
+    for block in page.get_text("blocks", textpage=textpage):
+        if len(block) < 5:
+            continue
+        x0, y0, x1, y1, raw = block[:5]
+        match = _SERIAL_NAME_ANCHOR.search(str(raw or ""))
+        if match and x1 > x0 and y1 > y0:
+            anchors.append((float(x0), float(y0), match.group(1)))
+    if not anchors:
+        return []
+    columns = 3
+    rows = 5 if first_record_page else 6
+    page_top = 0.19 if first_record_page else 0.04
+    cell_h = rect.height * 0.136
+    content_left, content_right = rect.width * 0.03, rect.width * 0.97
+    cell_w = (content_right - content_left) / columns
+    serial_by_cell = {}
+    for x, y, serial in anchors:
+        col = min(columns-1, max(0, int(max(0, x-rect.x0) / (rect.width / columns))))
+        row = min(rows-1, max(0, int(max(0, y-rect.y0-rect.height*page_top) / cell_h)))
+        serial_by_cell[(row,col)] = serial
+    specs = []
+    for row in range(rows):
+        for col in range(columns):
+            x0 = content_left + col*cell_w + cell_w*0.018
+            x1 = content_left + (col+1)*cell_w - cell_w*0.018
+            y0 = rect.height*page_top + row*cell_h + rect.height*0.006
+            y1 = min(rect.y1, rect.height*page_top + (row+1)*cell_h - rect.height*0.006)
+            clip = fitz.Rect(x0,y0,x1,y1)
+            specs.append((clip, serial_by_cell.get((row,col), ""), False))
+    return specs
 
 
 def _clean(value: str, field: str, required: bool = True) -> str:
@@ -210,6 +301,14 @@ def preview_voter_pdf(
             if _text_voter_blocks(candidate):
                 voter_page = candidate_no
                 break
+            if candidate.rect.width > candidate.rect.height:
+                try:
+                    ocr_page_text = candidate.get_textpage_ocr(language=str(get_setting("ocr_languages", "ben+eng") or "ben+eng"), dpi=150, full=True)
+                    if _ocr_voter_cell_specs(candidate, ocr_page_text):
+                        voter_page = candidate_no
+                        break
+                except Exception:
+                    pass
         if voter_page is not None:
             start_page = voter_page
         page = doc[start_page]
@@ -275,8 +374,19 @@ def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_co
         for page_no in range(start_page, len(doc)):
             page = doc[page_no]
             blocks = _text_voter_blocks(page)
-            for rect, serial in blocks:
-                pad = 2.0
+            crop_items = []
+            if blocks:
+                crop_items = [(rect, serial, True) for rect, serial in blocks]
+            elif page.rect.width > page.rect.height:
+                try:
+                    ocr_page_text = page.get_textpage_ocr(language=str(get_setting("ocr_languages", "ben+eng") or "ben+eng"), dpi=180, full=True)
+                    ocr_text = page.get_text("text", textpage=ocr_page_text) or ""
+                    grid_specs = _ocr_voter_grid_specs(page, ocr_page_text, _has_first_serial(ocr_text))
+                    crop_items = [(clip, serial, False) for clip, serial, _ in grid_specs if serial]
+                except Exception:
+                    crop_items = []
+            for rect, serial, exact_text in crop_items:
+                pad = 2.0 if exact_text else 0.0
                 clip = fitz.Rect(max(page.rect.x0, rect.x0-pad), max(page.rect.y0, rect.y0-pad),
                                  min(page.rect.x1, rect.x1+pad), min(page.rect.y1, rect.y1+pad))
                 pix = page.get_pixmap(matrix=fitz.Matrix(200/72, 200/72), clip=clip,
@@ -364,6 +474,7 @@ def import_voter_pdf(
     next_fallback_slot = 1_000_000_000
     serial_verified_count = 0
     unverified_order_count = 0
+    ocr_pages_processed = 0
     import_id = None
     doc = None
     try:
@@ -395,7 +506,24 @@ def import_voter_pdf(
                 page = doc[page_no]
                 rect = page.rect
                 active_cells = None
+                ocr_textpage = None
+                ocr_crop_specs = None
                 text_blocks = [] if manual_grid else (_text_voter_blocks(page) if rect.width > rect.height else [])
+                # Scanned/image-only PDFs: use the bundled/system Tesseract through
+                # MuPDF OCR when available. Text-layer PDFs never pay this cost.
+                if not manual_grid and not text_blocks and rect.width > rect.height:
+                    try:
+                        ocr_lang = str(get_setting("ocr_languages", "ben+eng") or "ben+eng")
+                        ocr_textpage = page.get_textpage_ocr(language=ocr_lang, dpi=180, full=True)
+                        ocr_text = page.get_text("text", textpage=ocr_textpage) or ""
+                        ocr_crop_specs = _ocr_voter_grid_specs(page, ocr_textpage, _has_first_serial(ocr_text))
+                        if ocr_crop_specs:
+                            ocr_pages_processed += 1
+                    except Exception:
+                        # Keep import usable for image-only PDFs even when Tesseract
+                        # or Bengali traineddata is not installed; conservative grid
+                        # fallback remains available and is flagged in the result.
+                        ocr_textpage = None
                 if text_blocks:
                     # Text-layer PDF: crop the exact voter text block with a
                     # generous safety inset, rather than the surrounding box.
@@ -410,9 +538,14 @@ def import_voter_pdf(
                         )
                         crop_specs.append((clip, serial, True))
                     page_cols, page_rows = 0, len(crop_specs)
+                elif ocr_crop_specs:
+                    # Scanned PDF: OCR finds the serial anchors, while each crop
+                    # preserves the full source cell (not merely OCR-recognized text).
+                    crop_specs = ocr_crop_specs
+                    page_cols, page_rows = 0, len(crop_specs)
                 else:
                     crop_specs = None
-                if text_blocks:
+                if text_blocks or ocr_crop_specs:
                     pass
                 elif manual_grid:
                     page_cols, page_rows = cols, rows
@@ -500,7 +633,7 @@ def import_voter_pdf(
                             serial = serial_map.get((row_no, col_no), "") if active_cells is not None else ""
                             iterable.append((row_no, col_no, clip, serial, False))
                 else:
-                    iterable = [(idx, 0, spec[0], spec[1], True)
+                    iterable = [(idx, 0, spec[0], spec[1], bool(spec[2]) if len(spec) > 2 else True)
                                 for idx, spec in enumerate(crop_specs)]
 
                 page_text_raster = None
@@ -588,6 +721,7 @@ def import_voter_pdf(
             "total_crops": total_crops, "elapsed_sec": elapsed,
             "serial_verified_count": serial_verified_count,
             "unverified_order_count": unverified_order_count,
+            "ocr_pages_processed": ocr_pages_processed,
             "message": (
                 f"{elapsed} সেকেন্ডে {total_crops}টি ভোটার ব্লক সেভ হয়েছে। "
                 f"ক্রমিক যাচাইকৃত: {serial_verified_count}; "

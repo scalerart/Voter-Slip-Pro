@@ -19,8 +19,9 @@ from voterslip_engine.generate import (
     _safe_filename,
     generate_slips_pdf, generate_batch_pdfs,
 )
-from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
+from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _ocr_voter_cell_specs, _ocr_voter_grid_specs, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
 from voterslip_engine.layout import compute_auto_grid, compute_cut_stack_print_indices
+from voterslip_engine.html_templates import list_templates, prepare_html_template_job, cleanup_html_template_job
 from voterslip_engine import db
 import tempfile
 
@@ -586,6 +587,160 @@ class EngineValidationTests(unittest.TestCase):
             self.assertEqual(kwargs["voter_area_override"], "চর বগা")
             self.assertEqual(kwargs["ward_override"], "৭")
             conn.close()
+
+    def test_html_template_registry_contains_five_builtin_designs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                templates = list_templates()
+                self.assertEqual(len(templates), 5)
+                self.assertEqual([item["design_key"] for item in templates], [1, 2, 3, 4, 5])
+                self.assertTrue(all(item["is_builtin"] for item in templates))
+
+    def test_html_template_job_renders_saved_candidate_and_crop_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                source_pdf = os.path.join(directory, "voters.pdf")
+                doc = fitz.open()
+                page = doc.new_page(width=600, height=400)
+                page.draw_rect(fitz.Rect(40, 40, 560, 360), color=(0, 0, 0), fill=(1, 1, 1))
+                page.insert_text((60, 80), "Voter crop test", fontsize=16)
+                doc.save(source_pdf)
+                doc.close()
+                with db.get_conn() as conn:
+                    imp = conn.execute(
+                        "INSERT INTO imports(file_hash,file_name,district,upazila,union_name,ward,polling_center,voter_area,gender,total_pages,total_crops,source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        ("a"*64,"voters.pdf","লক্ষ্মীপুর","রায়পুর","সোনাপুর","১","কেন্দ্র","এলাকা","male",1,1,source_pdf)
+                    ).lastrowid
+                    candidate = conn.execute(
+                        "INSERT INTO candidates(name,position,symbol_name,html_template_id,election_title,area_name) VALUES(?,?,?,?,?,?)",
+                        ("পরীক্ষামূলক প্রার্থী","চেয়ারম্যান","ফুটবল",3,"নির্বাচন","সোনাপুর")
+                    ).lastrowid
+                    conn.execute(
+                        "INSERT INTO voter_crops(import_id,page_num,slot_index,image_path,original_serial,crop_geometry) VALUES(?,?,?,?,?,?)",
+                        (imp,1,1,"","০০০১",'{"x":0.05,"y":0.05,"w":0.8,"h":0.8}')
+                    )
+                job = prepare_html_template_job({"import_id":imp,"candidate_id":candidate,"per_page":1,"quality_dpi":90})
+                self.assertEqual(job["design_key"],3)
+                self.assertEqual(job["records"][0]["voterSerial"],"০০০১")
+                self.assertTrue(os.path.isfile(job["records"][0]["cropPath"]))
+                self.assertEqual(job["candidate"]["name"],"পরীক্ষামূলক প্রার্থী")
+                cleanup_html_template_job(job["job_dir"])
+                self.assertFalse(os.path.exists(job["job_dir"]))
+
+    def test_text_voter_block_detector_accepts_explicit_textpage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pdf_path = os.path.join(directory, "textpage.pdf")
+            doc = fitz.open()
+            page = doc.new_page(width=600, height=400)
+            font_path = str(Path(__file__).resolve().parents[1] / "python-engine/voterslip_engine/fonts/NotoSansBengali-Regular.ttf")
+            page.insert_font(fontname="bangla", fontfile=font_path)
+            page.insert_textbox(
+                fitz.Rect(30, 30, 280, 220),
+                "০০০১. নাম: পরীক্ষামূলক ভোটার\nভোটার নং: ৫১০৪০৬০০০৯৮৪\nপিতা: পরীক্ষক\nমাতা: পরীক্ষিকা\nপেশা: পরীক্ষার্থী\nঠিকানা: পরীক্ষামূলক ঠিকানা",
+                fontname="bangla", fontsize=11,
+            )
+            doc.save(pdf_path)
+            doc.close()
+            with fitz.open(pdf_path) as source:
+                page = source[0]
+                textpage = page.get_textpage()
+                self.assertEqual(len(_text_voter_blocks(page, textpage=textpage)), 1)
+
+    def test_ocr_serial_anchors_keep_three_column_crop_geometry(self):
+        class MockPage:
+            rect = fitz.Rect(0, 0, 900, 600)
+            def get_text(self, kind, textpage=None):
+                return [
+                    (30, 100, 190, 118, "০০০১. নাম: প্রথম ভোটার\n"),
+                    (330, 100, 490, 118, "০০০২. নাম: দ্বিতীয় ভোটার\n"),
+                    (630, 100, 790, 118, "০০০৩. নাম: তৃতীয় ভোটার\n"),
+                ]
+        specs = _ocr_voter_cell_specs(MockPage(), object())
+        self.assertEqual([item[1] for item in specs], ["০০০১", "০০০২", "০০০৩"])
+        self.assertEqual(len(specs), 3)
+        self.assertLess(specs[0][0].x1, specs[1][0].x0)
+        self.assertLess(specs[1][0].x1, specs[2][0].x0)
+
+    def test_ocr_detects_bengali_serial_anchor_in_scanned_pdf_when_tesseract_is_available(self):
+        import shutil
+        import subprocess
+        if not shutil.which("tesseract"):
+            self.skipTest("Tesseract is not installed in this test environment")
+        languages = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True, timeout=15)
+        if "ben" not in (languages.stdout + languages.stderr):
+            self.skipTest("Bengali Tesseract traineddata is not installed")
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = os.path.join(directory, "scan.png")
+            pdf_path = os.path.join(directory, "scan.pdf")
+            font_path = str(Path(__file__).resolve().parents[1] / "python-engine/voterslip_engine/fonts/NotoSansBengali-Regular.ttf")
+            image = Image.new("RGB", (1200, 800), "white")
+            from PIL import ImageDraw, ImageFont
+            draw = ImageDraw.Draw(image)
+            font = ImageFont.truetype(font_path, 24)
+            draw.multiline_text((70, 60), "০০০১. নাম: পরীক্ষামূলক ভোটার\nভোটার নং: ৫১০৪০৬০০০৯৮৪\nপিতা: পরীক্ষক\nমাতা: পরীক্ষিকা\nপেশা: পরীক্ষার্থী\nঠিকানা: পরীক্ষামূলক ঠিকানা", font=font, fill="black", spacing=18)
+            image.save(image_path)
+            document = fitz.open()
+            page = document.new_page(width=600, height=400)
+            page.insert_image(page.rect, filename=image_path)
+            document.save(pdf_path)
+            document.close()
+            with fitz.open(pdf_path) as source:
+                page = source[0]
+                textpage = page.get_textpage_ocr(language="ben+eng", dpi=200, full=True)
+                specs = _ocr_voter_cell_specs(page, textpage)
+            self.assertTrue(specs)
+            self.assertEqual(specs[0][1], "০০০১")
+            self.assertLess(specs[0][0].width, 250)
+
+    def test_ocr_grid_fallback_keeps_all_expected_cells_when_some_serials_are_missed(self):
+        class MockPage:
+            rect = fitz.Rect(0, 0, 900, 600)
+            def get_text(self, kind, textpage=None):
+                # OCR sees only one serial; the other 14/17 cells must remain
+                # as unverified crops rather than disappearing from the import.
+                return [(30, 115, 190, 135, "০০০১. নাম: প্রথম ভোটার\n")]
+        specs = _ocr_voter_grid_specs(MockPage(), object(), True)
+        self.assertEqual(len(specs), 15)
+        self.assertEqual(sum(bool(item[1]) for item in specs), 1)
+        self.assertEqual(sum(not bool(item[1]) for item in specs), 14)
+
+    def test_common_candidate_profile_saves_selected_html_template_and_fields(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")), patch.object(rpc, "get_conn", db.get_conn):
+                db.init_db()
+                saved_template = rpc.handle_request("save_html_template", {"name":"My saved design", "design_key":4})
+                saved_candidate = rpc.handle_request("save_candidate", {
+                    "name":"পরীক্ষামূলক প্রার্থী", "position":"চেয়ারম্যান", "symbol_name":"ফুটবল",
+                    "html_template_id":saved_template["id"], "election_title":"নির্বাচন",
+                    "area_name":"সোনাপুর", "party_line":"স্বতন্ত্র", "symbol_slogan":"ভোট দিন",
+                    "printer_credit":"প্রিন্টার", "theme_accent":"#123456", "theme_soft":"#eeeeee"
+                })
+                candidates = rpc.handle_request("get_candidates", {})
+                self.assertEqual(saved_candidate["id"], candidates[0]["id"])
+                self.assertEqual(candidates[0]["html_template_id"], saved_template["id"])
+                self.assertEqual(candidates[0]["election_title"], "নির্বাচন")
+                self.assertEqual(candidates[0]["theme_accent"], "#123456")
+
+    def test_successful_pdf_export_is_recorded_in_history(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")), patch.object(rpc, "get_conn", db.get_conn):
+                db.init_db()
+                output = os.path.join(directory, "sample.pdf")
+                Path(output).write_bytes(b"%PDF-1.4\n%%EOF")
+                result = rpc.handle_request("record_export_job", {
+                    "candidate_id": 2, "candidate_name": "প্রার্থী", "template_name": "মডার্ন",
+                    "output_path": output, "total_slips": 18, "total_pages": 5, "print_mode": "cut_stack"
+                })
+                history = rpc.handle_request("get_export_jobs", {})
+                stats = rpc.handle_request("get_stats", {})
+                self.assertTrue(result["saved"])
+                self.assertEqual(history[0]["total_slips"], 18)
+                self.assertEqual(history[0]["print_mode"], "cut_stack")
+                self.assertEqual(stats["exports"], 1)
 
 if __name__ == '__main__':
     unittest.main()

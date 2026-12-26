@@ -54,3 +54,15 @@
 - Fixed SQLite connection lifetime so Windows temporary DB cleanup does not fail with WinError 32.
 - Verified import counts against the two supplied PDFs: 1,860 and 869 records.
 - See RELEASE_NOTES_v5.4.0_BN.md for measured results and limitations.
+
+
+## v5.5.0 — HTML Template, OCR and export history
+
+- Integrated the five supplied HTML slip designs into the Electron Chromium PDF export pipeline.
+- Added shared candidate fields, per-candidate template selection and named saved template copies.
+- Embedded source-PDF voter crop images in each HTML slip and reused the selected local PDF font.
+- Added OCR serial-anchor detection for scanned PDFs with full-cell grid fallback and unverified crop retention.
+- Added Tesseract Bengali/English runtime bundling in the Windows workflow.
+- Added Dashboard, History & Jobs and export-job persistence.
+- Bounded the HTML export source-page cache to two rendered pages.
+- Added regression tests for template persistence, HTML crop job preparation and OCR grid retention.

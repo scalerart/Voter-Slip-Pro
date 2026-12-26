@@ -39,6 +39,36 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r python-engine/requirements-build.txt
 
+      - name: Install Tesseract OCR with Bengali and English models
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $sourceDir = Join-Path $env:ProgramFiles 'Tesseract-OCR'
+          if (!(Test-Path (Join-Path $sourceDir 'tesseract.exe'))) {
+            $foundTesseract = Get-ChildItem -Path $env:ProgramFiles -Filter tesseract.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (!$foundTesseract) { $foundTesseract = Get-Command tesseract.exe -ErrorAction Stop }
+            $tesseractExePath = if ($foundTesseract -is [System.IO.FileInfo]) { $foundTesseract.FullName } else { $foundTesseract.Source }
+            $sourceDir = Split-Path $tesseractExePath -Parent
+          }
+          $sourceTessdata = Join-Path $sourceDir 'tessdata'
+          New-Item -ItemType Directory -Force -Path $sourceTessdata, resources\tesseract, resources\tesseract\tessdata | Out-Null
+          foreach ($model in @('ben','eng')) {
+            $modelPath = Join-Path $sourceTessdata ($model + '.traineddata')
+            if (!(Test-Path $modelPath)) {
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/$model.traineddata" -OutFile $modelPath
+            }
+            if (!(Test-Path $modelPath)) { throw "Tesseract $model.traineddata is missing" }
+            Copy-Item $modelPath (Join-Path resources\tesseract\tessdata ($model + '.traineddata')) -Force
+          }
+          foreach ($folder in @('configs','tessconfigs')) {
+            $folderPath = Join-Path $sourceTessdata $folder
+            if (Test-Path $folderPath) { Copy-Item $folderPath resources\tesseract\tessdata -Recurse -Force }
+          }
+          Get-ChildItem $sourceDir -File | Copy-Item -Destination resources\tesseract -Force
+          $sourceDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "TESSDATA_PREFIX=$PWD\resources\tesseract\tessdata" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $sourceDir 'tesseract.exe') --list-langs
+
       - name: Python syntax check
         run: python -m compileall -q python-engine scripts tests
 

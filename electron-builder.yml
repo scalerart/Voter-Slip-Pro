@@ -15,6 +15,14 @@ extraResources:
     to: engine
     filter:
       - "**/*"
+  - from: resources/templates
+    to: templates
+    filter:
+      - "**/*"
+  - from: resources/tesseract
+    to: tesseract
+    filter:
+      - "**/*"
 win:
   target:
     - nsis

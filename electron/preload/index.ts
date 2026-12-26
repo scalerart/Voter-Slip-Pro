@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('api', {
   rpc: (method: string, params?: any) => ipcRenderer.invoke('rpc', method, params),
+  generateHtmlTemplatePdf: (params: any) => ipcRenderer.invoke('rpc', 'generate_html_template_pdf', params),
   pickPdf: () => ipcRenderer.invoke('pick-pdf'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   pickFont: () => ipcRenderer.invoke('pick-font'),

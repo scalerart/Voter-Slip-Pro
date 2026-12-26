@@ -11,6 +11,7 @@ from .db import (
 )
 from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples
 from .generate import generate_slips_pdf, generate_batch_pdfs
+from .html_templates import list_templates, prepare_html_template_job, cleanup_html_template_job
 
 init_db()
 
@@ -100,7 +101,27 @@ def handle_request(method: str, params: dict):
             imp_count = conn.execute("SELECT COUNT(*) FROM imports").fetchone()[0]
             crop_count = conn.execute("SELECT COALESCE(SUM(total_crops), 0) FROM imports").fetchone()[0]
             cand_count = conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-            return {"imports": imp_count, "crops": crop_count, "candidates": cand_count}
+            job_count = conn.execute("SELECT COUNT(*) FROM export_jobs").fetchone()[0]
+            return {"imports": imp_count, "crops": crop_count, "candidates": cand_count, "exports": job_count}
+
+    if method == "get_export_jobs":
+        with get_conn() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM export_jobs ORDER BY id DESC LIMIT 100"
+            ).fetchall()]
+
+    if method == "record_export_job":
+        output_path = str(params.get("output_path", "")).strip()
+        if not output_path or not os.path.isfile(output_path):
+            raise FileNotFoundError("Export PDF ফাইল পাওয়া যায়নি; History-তে সংরক্ষণ করা হয়নি")
+        with get_conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO export_jobs(candidate_id,candidate_name,template_name,output_path,total_slips,total_pages,print_mode) VALUES(?,?,?,?,?,?,?)",
+                (int(params.get("candidate_id",0)), str(params.get("candidate_name","")),
+                 str(params.get("template_name","")), output_path, int(params.get("total_slips",0)),
+                 int(params.get("total_pages",0)), str(params.get("print_mode","normal")))
+            )
+            return {"id": cur.lastrowid, "saved": True}
 
     if method == "get_imports":
         with get_conn() as conn:
@@ -255,6 +276,29 @@ def handle_request(method: str, params: dict):
             auto_trim_crop=bool(params.get("auto_trim_crop", True)),
         )
 
+    if method == "get_html_templates":
+        return list_templates()
+
+    if method == "save_html_template":
+        name = str(params.get("name", "")).strip()
+        design_key = int(params.get("design_key", 1))
+        if not name or len(name) > 80:
+            raise ValueError("Template-এর নাম ১–৮০ অক্ষরের মধ্যে দিন")
+        if design_key not in {1, 2, 3, 4, 5}:
+            raise ValueError("সমর্থিত HTML Template ডিজাইন নির্বাচন করুন")
+        with get_conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO html_templates(name,design_key,is_builtin) VALUES(?,?,0)",
+                (name, design_key),
+            )
+            return {"id": cur.lastrowid, "name": name, "design_key": design_key, "saved": True}
+
+    if method == "prepare_html_template_job":
+        return prepare_html_template_job(params)
+
+    if method == "cleanup_html_template_job":
+        return cleanup_html_template_job(params.get("job_dir", ""))
+
     if method == "get_candidates":
         with get_conn() as conn:
             rows = conn.execute("SELECT * FROM candidates ORDER BY id DESC").fetchall()
@@ -267,10 +311,16 @@ def handle_request(method: str, params: dict):
                 params.get("slogan_top", ""), params.get("slogan_bottom", ""),
                 params.get("photo_path", ""), params.get("symbol_path", ""),
                 params.get("template_path", ""), params.get("template_layout", "{}"),
-                params.get("election_date", "")
+                params.get("election_date", ""), int(params.get("html_template_id", 1)),
+                params.get("election_title", ""), params.get("area_name", ""),
+                params.get("party_line", ""), params.get("symbol_slogan", ""),
+                params.get("printer_credit", ""), params.get("theme_accent", "#0f172a"),
+                params.get("theme_soft", "#f1f5f9")
             )
             if not str(values[0]).strip():
                 raise ValueError("প্রার্থীর নাম লিখুন")
+            if not conn.execute("SELECT 1 FROM html_templates WHERE id=?", (values[10],)).fetchone():
+                raise ValueError("একটি বৈধ HTML Template নির্বাচন করুন")
             candidate_key = tuple(str(value or "").strip().casefold()
                                   for value in (values[0], values[1], values[2]))
             for existing in conn.execute(
@@ -285,13 +335,15 @@ def handle_request(method: str, params: dict):
             if params.get("id"):
                 conn.execute("""UPDATE candidates SET name=?, position=?, symbol_name=?, slogan_top=?,
                     slogan_bottom=?, photo_path=?, symbol_path=?, template_path=?, template_layout=?,
-                    election_date=? WHERE id=?""",
+                    election_date=?, html_template_id=?, election_title=?, area_name=?, party_line=?,
+                    symbol_slogan=?, printer_credit=?, theme_accent=?, theme_soft=? WHERE id=?""",
                     (*values, int(params["id"])))
                 return {"id": int(params["id"]), "updated": True}
             cur = conn.execute("""INSERT INTO candidates
                 (name, position, symbol_name, slogan_top, slogan_bottom, photo_path, symbol_path,
-                 template_path, template_layout, election_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values)
+                 template_path, template_layout, election_date, html_template_id, election_title,
+                 area_name, party_line, symbol_slogan, printer_credit, theme_accent, theme_soft)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values)
             return {"id": cur.lastrowid, "updated": False}
 
     if method == "delete_candidate":

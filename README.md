@@ -1,4 +1,4 @@
-# VoterSlip Pro 5.3 — Source-PDF Edition
+# VoterSlip Pro 5.5.0 — HTML Template + OCR Edition
 
 Desktop application for importing voter-list PDFs, storing the import geography and gender metadata, maintaining reusable candidate profiles, and generating printable voter-slip PDFs.
 
@@ -7,15 +7,19 @@ Desktop application for importing voter-list PDFs, storing the import geography 
 - Each imported PDF is identified by a SHA-256 hash. The same byte-identical PDF is rejected on a second import, regardless of the metadata entered on the second attempt.
 - Every import stores district, upazila, union, ward, polling centre, voter area, gender, page count and crop count in SQLite.
 - Voter crop geometry is stored in SQLite. New imports do not save a separate permanent image file for each voter; the original PDF is retained once and crops are rendered on demand.
-- Candidate profiles are stored separately. The same saved import can therefore be selected repeatedly to generate slips for different candidates without importing the voter PDF again.
+- Candidate profiles are stored separately. One Common Candidate Form can be reused with five built-in HTML slip designs; named copies can be saved and selected per candidate.
+- HTML exports embed each original voter crop image in the slip so Bengali text that OCR cannot read remains visually preserved.
 - Male and female voter PDFs are separate imports and can be selected or batch-generated independently.
+- Scanned PDFs use Tesseract Bengali + English OCR to locate serial anchors. Full 3-column cells are retained when OCR misses a serial, with those records marked unverified.
+- Export history stores the output path, candidate, selected template, slip count, page count and Normal/Cut & Stack mode.
 
 ## Windows build requirements
 
 - Windows 10/11 x64
 - Node.js 20 LTS or newer and npm 10+
 - Python 3.11 x64 (Add Python to PATH)
-- Internet access for the first dependency installation
+- Internet access for the first dependency installation and Tesseract model setup
+- GitHub Actions installs Tesseract and bundles `ben.traineddata` + `eng.traineddata` into the Windows installer
 
 ## Build from source
 
@@ -52,7 +56,7 @@ No software can honestly be guaranteed error-free on every Windows PC or every i
 
 The repository includes `.github/workflows/windows-build.yml`. Push to `main`/`master` or run it manually from the Actions tab. The workflow installs Node/Python dependencies, performs source checks, builds the Windows NSIS installer, and uploads the `.exe` as a 30-day artifact. Pushing a tag such as `v5.0.1` also publishes a GitHub Release with the installer attached.
 
-See `GITHUB-সহজ-নির্দেশনা.md` for non-technical upload instructions. Never commit real voter PDFs, images, or databases.
+See `GITHUB.md` for repository and Actions instructions. Never commit real voter PDFs, images, or databases.
 
 
 ## V5.0 quality and validation
@@ -215,3 +219,16 @@ These are measured container results, not a Windows-PC performance guarantee. Re
 - Centre, voter-area, ward and election-date values are rendered through auto-fitting MuPDF HTMLbox/HarfBuzz shaping inside their saved template boxes.
 - Long values are scaled to fit rather than truncated or allowed to paint outside the configured percentage box.
 - Default-slip metadata also has one dedicated line per field and ReportLab clipping boundaries, preventing overlap with neighbouring voter or header areas.
+
+
+## v5.5.0 — HTML templates, OCR and job history
+
+- The supplied five-design HTML template is connected to the Electron Chromium PDF renderer. HTML/CSS assets are bundled locally; PDF export does not depend on a remote Tailwind or Google Fonts CDN.
+- One shared candidate profile stores the candidate photo, symbol, election title/date, area, party line, slogans, print credit and chosen HTML template.
+- A template can be saved under a separate name and reused by another candidate profile. Saved copies currently point to one of the five built-in design layouts.
+- Single and combined batch exports use the chosen HTML template; Cut & Stack order is applied before Chromium creates the PDF.
+- Scanned/image-only PDFs attempt Bengali + English Tesseract OCR. OCR locates serial anchors; the app preserves all 15 cells on the first voter page and 18 cells on following pages, leaving unrecognized serials unverified instead of dropping the cells.
+- Dashboard and History & Jobs show PDF export activity.
+- The HTML export job limits the source-page image cache to two pages and deletes temporary crop assets after export.
+
+See `TEMPLATE_INTEGRATION_STATUS.md`, `OCR_SUPPORT_BN.md` and `RELEASE_NOTES_v5.5.0_BN.md`.
