@@ -225,6 +225,31 @@ class EngineValidationTests(unittest.TestCase):
             self.assertEqual(len(detected), len(samples))
             self.assertEqual({_serial_sort_value(serial) for _, serial in detected}, {1})
 
+    def test_text_voter_block_detection_accepts_serial_separator_variants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pdf_path = os.path.join(directory, "serial-separators.pdf")
+            document = fitz.open()
+            page = document.new_page(width=842, height=595)
+            font_path = str(Path(__file__).resolve().parents[1] / "python-engine/voterslip_engine/fonts/NotoSansBengali-Regular.ttf")
+            page.insert_font(fontname="bangla", fontfile=font_path)
+            separators = [".", ",", "،", "।", ":", "", "："]
+            for index, separator in enumerate(separators):
+                col, row = index % 3, index // 3
+                x, y = 30 + col * 270, 25 + row * 180
+                page.insert_textbox(
+                    fitz.Rect(x, y, x + 240, y + 150),
+                    f"{index + 1:04d}{separator} নাম: পরীক্ষামূলক ভোটার {index}\n"
+                    "ভোটার নং: ৫১০৪০৬০০০৯৮৪\nপিতা: পরীক্ষক\nমাতা: পরীক্ষিকা\n"
+                    "পেশা: পরীক্ষার্থী\nঠিকানা: পরীক্ষামূলক ঠিকানা",
+                    fontname="bangla", fontsize=10,
+                )
+            document.save(pdf_path)
+            document.close()
+            with fitz.open(pdf_path) as source:
+                detected = _text_voter_blocks(source[0])
+            self.assertEqual(len(detected), len(separators))
+            self.assertEqual({_serial_sort_value(serial) for _, serial in detected}, set(range(1, len(separators) + 1)))
+
     def test_first_serial_page_detection_accepts_all_zero_padding(self):
         from voterslip_engine.importer import _has_first_serial
         for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "০০০০০০১", "01", "001", "000001"):

@@ -155,8 +155,8 @@ def _text_voter_blocks(page):
         if len(block) < 5:
             continue
         x0, y0, x1, y1, raw_text = block[:5]
-        value = str(raw_text or "")
-        anchor = re.search(r"(?m)^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", value)
+        value = str(raw_text or "").replace("\x00", "")
+        anchor = _SERIAL_NAME_ANCHOR.search(value)
         if not anchor:
             continue
         # Reject cancelled/partial entries. A real voter block must contain
