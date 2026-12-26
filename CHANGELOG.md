@@ -1,13 +1,3 @@
-# Changelog
-
-## v5.5.0
-- Dashboard overview and recent imported-list shortcuts.
-- Paginated voter database with duplicate-safe serial correction and numeric re-indexing.
-- Imported-list election date metadata, migration and template fallback precedence.
-- Cut & Stack raster LRU cache with bounded memory and per-crop image cleanup.
-- Real 111-page / 51-page voter PDF acceptance tests; 36 Python tests passing.
-- See `FINAL_ACCEPTANCE_REPORT_BN.md` for test results and remaining limitations.
-
 ## 5.2.0 — Precision Borderless Crop Update
 
 - Render voter crops at 300 DPI for clearer text; save text-layer crops as lossless PNG.

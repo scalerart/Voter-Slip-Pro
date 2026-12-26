@@ -131,10 +131,15 @@ def _serial_sort_value(serial: str) -> int | None:
 
 def _has_first_serial(text: str) -> bool:
     """Detect a page beginning at serial 1 regardless of zero-padding or digit script."""
-    for match in re.finditer(r"(?m)^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", str(text or "")):
+    for match in _SERIAL_NAME_ANCHOR.finditer(str(text or "")):
         if _serial_sort_value(match.group(1)) == 1:
             return True
     return False
+
+
+_SERIAL_NAME_ANCHOR = re.compile(
+    r"(?m)^\s*([০-৯0-9]{1,8})\s*(?:[.,،।:：])?\s*নাম\s*[:：ঃ]"
+)
 
 
 def _text_voter_blocks(page):
@@ -291,7 +296,7 @@ def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_co
 def import_voter_pdf(
     file_path: str, district: str, upazila: str, union_name: str, ward: str,
     polling_center: str, voter_area: str, gender: str, cols: int = 0, rows: int = 0,
-    skip_first_page: bool = True, dpi: int = 155, election_date: str = "",
+    skip_first_page: bool = True, dpi: int = 155,
     margin_top_pct: float = 0.08, margin_bottom_pct: float = 0.06,
     margin_left_pct: float = 0.03, margin_right_pct: float = 0.03,
     crop_top_pct: float = 0.03, crop_bottom_pct: float = 0.03,
@@ -379,10 +384,10 @@ def import_voter_pdf(
                 shutil.copy2(source, archived_source)
             cur = conn.execute(
                 "INSERT INTO imports (file_hash, file_name, district, upazila, union_name, ward, "
-                "polling_center, voter_area, gender, total_pages, total_crops, source_path, election_date) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                "polling_center, voter_area, gender, total_pages, total_crops, source_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 (file_hash, source.name, district, upazila, union_name, ward, polling_center,
-                 voter_area, gender, total_pages, str(archived_source), str(election_date or "").strip())
+                 voter_area, gender, total_pages, str(archived_source))
             )
             import_id = cur.lastrowid
 
@@ -425,7 +430,7 @@ def import_voter_pdf(
                         for line in block.get("lines", []):
                             for span in line.get("spans", []):
                                 value = str(span.get("text", ""))
-                                match = re.match(r"^\s*([০-৯0-9]{1,8})\s*[.।]\s*নাম\s*:", value)
+                                match = _SERIAL_NAME_ANCHOR.match(value)
                                 if match:
                                     sx, sy = span["bbox"][0], span["bbox"][1]
                                     col = min(range(3), key=lambda idx: abs(sx - column_centers[idx]))

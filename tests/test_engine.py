@@ -17,7 +17,7 @@ from voterslip_engine.generate import (
     _load_bangla_font_path,
     _normalize_template_layout,
     _safe_filename,
-    generate_slips_pdf, generate_batch_pdfs, _draw_builtin_template, _load_bangla_font,
+    generate_slips_pdf, generate_batch_pdfs,
 )
 from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
 from voterslip_engine.layout import compute_auto_grid, compute_cut_stack_print_indices
@@ -25,67 +25,6 @@ from voterslip_engine import db
 import tempfile
 
 class EngineValidationTests(unittest.TestCase):
-    def test_all_five_builtin_templates_render_to_pdf(self):
-        from reportlab.pdfgen import canvas
-        from reportlab.lib.utils import ImageReader
-        from PIL import Image
-        with tempfile.TemporaryDirectory() as d:
-            voter = Image.new("RGB", (320, 180), "white")
-            ImageDraw.Draw(voter).text((20, 30), "Voter information 0001", fill="black")
-            voter_reader = ImageReader(voter)
-            candidate = {"name": "পরীক্ষামূলক প্রার্থী", "position": "চেয়ারম্যান",
-                         "symbol_name": "আনারস", "slogan_top": "উন্নয়নের অঙ্গীকার"}
-            font_name = _load_bangla_font()
-            for template_id in ("modern_sidebar", "elegant_banner", "minimal_premium", "bold_hero", "compact_print"):
-                output = os.path.join(d, template_id + ".pdf")
-                pdf = canvas.Canvas(output, pagesize=(420, 260))
-                _draw_builtin_template(pdf, template_id, 10, 10, 400, 240, voter_reader, None, None,
-                                       candidate, "চরবগা সরকারি প্রাথমিক বিদ্যালয়", "চরবগা", "০১",
-                                       "২৫-১২-২০২৬", "০০০১", font_name)
-                pdf.save()
-                self.assertGreater(os.path.getsize(output), 500)
-
-    def test_serial_normalization_accepts_variable_zero_padding_and_scripts(self):
-        from voterslip_engine.importer import _serial_sort_value
-        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "01", "001", "0001", "00001", "000001"):
-            self.assertEqual(_serial_sort_value(serial), 1)
-        self.assertEqual(_serial_sort_value("০০১২৫"), 125)
-        self.assertEqual(_serial_sort_value("000125"), 125)
-
-    def test_voter_serial_edit_blocks_numeric_duplicates_and_reindexes(self):
-        from voterslip_engine.rpc import handle_request
-        with tempfile.TemporaryDirectory() as d:
-            db_path = os.path.join(d, "test.db")
-            with patch.object(db, "DB_PATH", db_path):
-                db.init_db()
-                with db.get_conn() as conn:
-                    cur = conn.execute(
-                        "INSERT INTO imports (file_hash,file_name,district,upazila,union_name,ward,voter_area,gender,total_pages,total_crops) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                        ("a"*64,"sample.pdf","জেলা","উপজেলা","ইউনিয়ন","১","এলাকা","male",3,2),
-                    )
-                    import_id = cur.lastrowid
-                    conn.executemany(
-                        "INSERT INTO voter_crops (import_id,page_num,slot_index,image_path,original_serial) VALUES (?,?,?,?,?)",
-                        [(import_id,3,1,"","০০১"),(import_id,3,2,"","০০২")],
-                    )
-                meta = handle_request("update_import_metadata", {
-                    "import_id": import_id, "district": "জেলা", "upazila": "উপজেলা",
-                    "union_name": "ইউনিয়ন", "ward": "১", "polling_center": "কেন্দ্র",
-                    "voter_area": "এলাকা", "election_date": "2026-12-30",
-                })
-                self.assertTrue(meta["updated"])
-                with db.get_conn() as conn:
-                    saved_date = conn.execute("SELECT election_date FROM imports WHERE id=?", (import_id,)).fetchone()[0]
-                self.assertEqual(saved_date, "2026-12-30")
-                page = handle_request("get_import_crops", {"import_id": import_id, "limit": 10, "offset": 0})
-                self.assertEqual(page["total"], 2)
-                with self.assertRaises(ValueError):
-                    handle_request("update_crop_serial", {"crop_id": page["items"][1]["id"], "serial": "0001"})
-                result = handle_request("update_crop_serial", {"crop_id": page["items"][1]["id"], "serial": "০০০৩"})
-                self.assertTrue(result["reindexed"])
-                after = handle_request("get_import_crops", {"import_id": import_id, "limit": 10, "offset": 0})
-                self.assertEqual([row["original_serial"] for row in after["items"]], ["০০১", "০০০৩"])
-
     def test_cut_stack_6up_stacks_into_sequential_bundles(self):
         order = compute_cut_stack_print_indices(870, 6)
         page_one = [index + 1 for index in order[:6]]
@@ -288,8 +227,9 @@ class EngineValidationTests(unittest.TestCase):
 
     def test_first_serial_page_detection_accepts_all_zero_padding(self):
         from voterslip_engine.importer import _has_first_serial
-        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "01", "001", "000001"):
-            self.assertTrue(_has_first_serial(f"{serial}. নাম: পরীক্ষক"))
+        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "০০০০০০১", "01", "001", "000001"):
+            for separator in (".", ",", "،", "", ":"):
+                self.assertTrue(_has_first_serial(f"{serial}{separator} নাম: পরীক্ষক"))
         self.assertFalse(_has_first_serial("০০২. নাম: পরীক্ষক"))
 
     def test_bengali_serials_sort_numerically(self):
@@ -478,7 +418,6 @@ class EngineValidationTests(unittest.TestCase):
                 finally:
                     conn.close()
             self.assertIn("polling_center", import_columns)
-            self.assertIn("election_date", import_columns)
             self.assertIn("template_path", candidate_columns)
             self.assertIn("template_layout", candidate_columns)
             self.assertIn("original_serial", crop_columns)

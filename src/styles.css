@@ -3,9 +3,9 @@
 @tailwind utilities;
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:'Noto Sans Bengali';src:url('/fonts/NotoSansBengali-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
-:root{--app-font:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-family:var(--app-font);font-synthesis:none;text-rendering:optimizeLegibility;color-scheme:dark;background:#060913}
+:root{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;font-synthesis:none;text-rendering:optimizeLegibility;color-scheme:dark;background:#060913}
 html,body,#root{min-height:100%;margin:0}
-body{font-family:var(--app-font);background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.09),transparent 42%),#060913}
+body{font-family:'Noto Sans Bengali','Nirmala UI','Segoe UI',system-ui,sans-serif;background:radial-gradient(ellipse at 75% -20%,rgba(16,185,129,.09),transparent 42%),#060913}
 input,select,textarea,button{font-family:inherit}
 input,select,textarea{transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
 input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(52,211,153,.65);box-shadow:0 0 0 3px rgba(16,185,129,.12)}
@@ -41,62 +41,3 @@ html[data-theme="light"] .text-slate-500{color:#64748b!important}
 html[data-theme="light"] .border-slate-800,html[data-theme="light"] .border-slate-700{border-color:#d7e0ea!important}
 html[data-theme="light"] input,html[data-theme="light"] select,html[data-theme="light"] textarea{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
 html[data-theme="light"] .app-main::-webkit-scrollbar-thumb{background:#cbd5e1;border-color:#f8fafc}
-
-/* Global top-bar controls and accessible surfaces */
-.topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px)}
-.topbar select:focus,.topbar button:focus-visible{outline:2px solid rgba(16,185,129,.65);outline-offset:2px}
-html[data-theme="light"] .topbar{background:rgba(255,255,255,.94)!important;border-color:#d7e0ea!important}
-html[data-theme="light"] .topbar select,html[data-theme="light"] .topbar button{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
-
-/* Premium, high-contrast built-in template picker */
-.template-choice{background:#101827;color:#e5edf7;border-color:#334155;min-height:112px}
-.template-choice:hover{border-color:#64748b;background:#162235}
-.template-choice.is-selected{border-color:#0d9488;background:rgba(13,148,136,.13);box-shadow:0 0 0 2px rgba(13,148,136,.14)}
-.template-swatch{display:flex;align-items:center;gap:4px;height:30px;margin-bottom:9px;padding:5px;border-radius:6px;background:#e8eef4;overflow:hidden}
-.template-swatch i{display:block;height:18px;border-radius:3px;background:#0f766e;flex:1}
-.template-swatch i:first-child{flex:.35;background:#164e63}
-.template-swatch i:last-child{background:#cbd5e1}
-.swatch-2{background:#fff7e6}.swatch-2 i{background:#1e3a8a}.swatch-2 i:first-child{background:#b68a35}
-.swatch-3{background:#fff}.swatch-3 i{background:#475569}.swatch-3 i:first-child{background:#e2e8f0}
-.swatch-4{background:#fff1f2}.swatch-4 i{background:#9f1239}.swatch-4 i:first-child{background:#be123c}
-.swatch-5{background:#fff}.swatch-5 i{background:#166534}.swatch-5 i:first-child{background:#14532d}
-
-/* Correct contrast for every colored status and accent in Light Mode. */
-html[data-theme="light"] [class~="text-emerald-100"],
-html[data-theme="light"] [class~="text-emerald-200"],
-html[data-theme="light"] [class~="text-emerald-300"],
-html[data-theme="light"] [class~="text-emerald-400"],
-html[data-theme="light"] [class~="text-teal-200"],
-html[data-theme="light"] [class~="text-teal-300"]{color:#047857!important}
-html[data-theme="light"] [class~="text-amber-100"],
-html[data-theme="light"] [class~="text-amber-200"],
-html[data-theme="light"] [class~="text-amber-300"],
-html[data-theme="light"] [class~="text-amber-400"],
-html[data-theme="light"] [class~="text-yellow-200"],
-html[data-theme="light"] [class~="text-yellow-300"]{color:#92400e!important}
-html[data-theme="light"] [class~="text-sky-200"],
-html[data-theme="light"] [class~="text-sky-300"]{color:#075985!important}
-html[data-theme="light"] [class~="text-pink-200"],
-html[data-theme="light"] [class~="text-pink-300"]{color:#9d174d!important}
-html[data-theme="light"] [class~="text-rose-200"],
-html[data-theme="light"] [class~="text-rose-300"],
-html[data-theme="light"] [class~="text-rose-400"]{color:#be123c!important}
-html[data-theme="light"] [class*="bg-amber-500/10"]{background-color:#fff7e6!important}
-html[data-theme="light"] [class*="bg-emerald-500/10"],
-html[data-theme="light"] [class*="bg-emerald-500/15"],
-html[data-theme="light"] [class*="bg-emerald-500/20"]{background-color:#ecfdf5!important}
-html[data-theme="light"] [class*="bg-sky-500/10"],
-html[data-theme="light"] [class*="bg-sky-500/15"]{background-color:#eff6ff!important}
-html[data-theme="light"] [class*="bg-pink-500/10"],
-html[data-theme="light"] [class*="bg-pink-500/15"]{background-color:#fdf2f8!important}
-html[data-theme="light"] .template-choice{background:#fff!important;color:#172033!important;border-color:#cbd5e1!important}
-html[data-theme="light"] .template-choice:hover{background:#f8fafc!important;border-color:#64748b!important}
-html[data-theme="light"] .template-choice.is-selected{background:#ecfdf5!important;border-color:#0f766e!important}
-html[data-theme="light"] .template-swatch{background:#e8eef4!important}
-html[data-theme="light"] .topbar span{color:#475569}
-html[data-theme="light"] .app-sidebar nav button{color:#475569}
-html[data-theme="light"] .app-sidebar nav button:hover{color:#0f172a!important;background:#e8eef5!important}
-html[data-theme="light"] .app-sidebar nav button[class*="from-emerald"]{color:#065f46!important;background:#d1fae5!important;border-color:#a7f3d0!important}
-html[data-theme="light"] .app-main h2{color:#172033!important}
-html[data-theme="light"] .app-main .text-xs,html[data-theme="light"] .app-main .text-sm{ text-shadow:none }

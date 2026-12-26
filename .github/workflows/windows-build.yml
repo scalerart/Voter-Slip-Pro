@@ -1,4 +1,4 @@
-name: Windows build and test
+name: VoterSlip Pro - Windows Build & Tests
 
 on:
   push:
@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
+    runs-on: windows-2022
+    timeout-minutes: 60
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -22,8 +22,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          # npm cache requires a committed lockfile. This project intentionally
-          # resolves dependencies with npm install, so do not enable setup-node cache.
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -39,20 +37,16 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r python-engine/requirements.txt
           python -m pip install -r python-engine/requirements-build.txt
 
       - name: Python syntax check
-        run: python -m compileall -q python-engine scripts
+        run: python -m compileall -q python-engine scripts tests
+
+      - name: Python engine tests
+        run: npm run test:python
 
       - name: TypeScript check
         run: npm run typecheck
-
-      - name: Run Python regression tests
-        run: npm run test:python
-
-      - name: Build frontend
-        run: npm run build:web
 
       - name: Build Windows installer
         run: npm run dist:win

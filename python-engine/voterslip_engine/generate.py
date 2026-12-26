@@ -5,7 +5,6 @@ import time
 import tempfile
 import unicodedata
 import html
-from collections import OrderedDict
 from functools import lru_cache
 from PIL import Image
 import fitz
@@ -44,87 +43,6 @@ def _format_bangla_date(value):
         year, month, day = match.groups()
         raw = f"{day}-{month}-{year}"
     return raw.translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
-
-
-def _draw_builtin_template(c, template_id, x, y, w, h, voter_reader, photo_reader, symbol_reader,
-                          candidate, center_text, area_text, ward_text, election_date_text,
-                          voter_serial, font_name):
-    """Render one of the five built-in print templates using vector shapes.
-
-    All templates share the same candidate/voter data contract; only layout and
-    color treatment differ. The voter crop is always drawn as an isolated image.
-    """
-    palettes = {
-        "modern_sidebar": ((0.06, 0.20, 0.28), (0.08, 0.55, 0.48), (0.96, 0.98, 0.98)),
-        "elegant_banner": ((0.12, 0.20, 0.36), (0.78, 0.57, 0.22), (0.99, 0.98, 0.94)),
-        "minimal_premium": ((0.16, 0.20, 0.25), (0.35, 0.42, 0.50), (1.0, 1.0, 1.0)),
-        "bold_hero": ((0.36, 0.08, 0.12), (0.82, 0.20, 0.18), (1.0, 0.97, 0.95)),
-        "compact_print": ((0.10, 0.28, 0.24), (0.16, 0.48, 0.39), (1.0, 1.0, 1.0)),
-    }
-    template_id = template_id if template_id in palettes else "modern_sidebar"
-    primary, accent, paper = palettes[template_id]
-    c.setFillColorRGB(*paper); c.roundRect(x, y, w, h, 5, fill=1, stroke=0)
-    c.setStrokeColorRGB(*accent); c.setLineWidth(0.8); c.roundRect(x, y, w, h, 5, fill=0, stroke=1)
-    header_h = h * (0.31 if template_id != "compact_print" else 0.25)
-    if template_id == "modern_sidebar":
-        side_w = w * 0.23
-        c.setFillColorRGB(*primary); c.roundRect(x, y, side_w, h, 5, fill=1, stroke=0)
-        c.rect(x + side_w - 5, y, 5, h, fill=1, stroke=0)
-        if photo_reader:
-            c.drawImage(photo_reader, x + side_w*0.12, y + h*0.57, width=side_w*0.76, height=h*0.31, preserveAspectRatio=True, anchor='c', mask='auto')
-        if symbol_reader:
-            c.drawImage(symbol_reader, x + side_w*0.25, y + h*0.12, width=side_w*0.5, height=h*0.23, preserveAspectRatio=True, anchor='c', mask='auto')
-        tx, tw = x + side_w + 6, w - side_w - 12
-        title_y = y + h - 13
-        c.setFillColorRGB(*primary); _draw_fitted_text(c, tx, title_y-3, tw, 13, candidate["name"], max_font=12, align="left")
-        _draw_fitted_text(c, tx, title_y-17, tw, 11, f'{candidate["position"]}  {candidate["symbol_name"]}', max_font=8, align="left")
-        meta_y = y + h*0.48
-        _draw_fitted_text(c, tx, meta_y, tw, 10, f'কেন্দ্র: {center_text} | ওয়ার্ড: {ward_text}', max_font=7, align="left")
-        _draw_fitted_text(c, tx, meta_y-11, tw, 10, f'এলাকা: {area_text} | তারিখ: {election_date_text}', max_font=7, align="left")
-        crop_x, crop_y, crop_w, crop_h = tx, y + 4, tw, h*0.39
-    else:
-        if template_id == "elegant_banner":
-            c.setFillColorRGB(*primary); c.roundRect(x, y+h-header_h, w, header_h, 5, fill=1, stroke=0)
-            c.rect(x, y+h-header_h, w, 5, fill=1, stroke=0)
-            photo_box = (x+6, y+h-header_h+4, header_h*0.72, header_h*0.72)
-            text_x = x + header_h*0.82
-        elif template_id == "bold_hero":
-            c.setFillColorRGB(*primary); c.rect(x, y+h-header_h, w, header_h, fill=1, stroke=0)
-            c.setFillColorRGB(*accent); c.rect(x, y+h-header_h, w, 4, fill=1, stroke=0)
-            photo_box = (x+6, y+h-header_h+5, header_h*0.66, header_h*0.66)
-            text_x = x + header_h*0.78
-        elif template_id == "compact_print":
-            c.setFillColorRGB(*primary); c.rect(x, y+h-header_h, w, header_h, fill=1, stroke=0)
-            photo_box = (x+5, y+h-header_h+4, header_h*0.62, header_h*0.62)
-            text_x = x + header_h*0.72
-        else:  # minimal premium
-            c.setFillColorRGB(0.94, 0.96, 0.97); c.roundRect(x+3, y+h-header_h+3, w-6, header_h-6, 4, fill=1, stroke=0)
-            photo_box = (x+7, y+h-header_h+5, header_h*0.66, header_h*0.66)
-            text_x = x + header_h*0.78
-        if photo_reader:
-            c.drawImage(photo_reader, *photo_box, preserveAspectRatio=True, anchor='c', mask='auto')
-        text_color = (1,1,1) if template_id in {"elegant_banner", "bold_hero", "compact_print"} else primary
-        c.setFillColorRGB(*text_color)
-        _draw_fitted_text(c, text_x, y+h-17, w-(text_x-x)-6, 13, candidate["name"], max_font=12 if template_id != "compact_print" else 9, align="left")
-        _draw_fitted_text(c, text_x, y+h-30, w-(text_x-x)-6, 11, f'{candidate["position"]}  |  {candidate["symbol_name"]}', max_font=8, align="left")
-        if template_id == "bold_hero" and candidate["slogan_top"]:
-            _draw_fitted_text(c, text_x, y+h-42, w-(text_x-x)-6, 9, candidate["slogan_top"], max_font=7, align="left")
-        c.setFillColorRGB(*primary)
-        meta_y = y + h - header_h - 12
-        _draw_fitted_text(c, x+6, meta_y, w-12, 10, f'ভোট কেন্দ্র: {center_text}   ওয়ার্ড: {ward_text}', max_font=7, align="left")
-        _draw_fitted_text(c, x+6, meta_y-11, w-12, 10, f'ভোটার এলাকা: {area_text}   তারিখ: {election_date_text}', max_font=7, align="left")
-        crop_x, crop_y = x+6, y+5
-        crop_w, crop_h = w-12, max(12, h-header_h-48)
-        if symbol_reader:
-            symbol_size = min(22, crop_h*0.55)
-            c.drawImage(symbol_reader, x+w-symbol_size-6, y+4, width=symbol_size, height=symbol_size, preserveAspectRatio=True, anchor='c', mask='auto')
-            crop_w = max(12, crop_w-symbol_size-4)
-    c.drawImage(voter_reader, crop_x, crop_y, width=crop_w, height=crop_h, preserveAspectRatio=True, anchor='c', mask='auto')
-    _draw_hidden_unicode_text(c, x+2, y+2, font_name, (
-        voter_serial, candidate["name"], candidate["position"], candidate["symbol_name"],
-        f"ভোট কেন্দ্র: {center_text}", f"ভোটার এলাকা: {area_text}",
-        f"ওয়ার্ড নং: {ward_text}", f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
-    ))
 
 
 def _normalize_template_layout(value):
@@ -356,13 +274,9 @@ def generate_slips_pdf(
             raise ValueError(f"অসমর্থিত পেজ সাইজ: {page_size_name}")
         page_w, page_h = PAGE_SIZES[page_key]
         template_path = str(cand["template_path"] or "").strip() if "template_path" in cand.keys() else ""
-        raw_template_layout = cand["template_layout"] if "template_layout" in cand.keys() else "{}"
-        try:
-            template_config = json.loads(raw_template_layout) if isinstance(raw_template_layout, str) else raw_template_layout
-        except (TypeError, ValueError):
-            template_config = {}
-        template_id = str(template_config.get("template_id", "modern_sidebar")) if isinstance(template_config, dict) else "modern_sidebar"
-        template_layout = _normalize_template_layout(raw_template_layout)
+        template_layout = _normalize_template_layout(
+            cand["template_layout"] if "template_layout" in cand.keys() else "{}"
+        )
         if template_path and not os.path.isfile(template_path):
             raise FileNotFoundError(f"স্লিপ টেমপ্লেট ফাইল পাওয়া যায়নি: {template_path}")
         template_reader = ImageReader(template_path) if template_path else None
@@ -402,9 +316,6 @@ def generate_slips_pdf(
         # seemingly-complete PDF at the final destination.
         fd, temp_path = tempfile.mkstemp(prefix=".voterslip-", suffix=".tmp.pdf", dir=os.path.dirname(os.path.abspath(output_path)))
         os.close(fd)
-        page_image_cache = OrderedDict()
-        page_image_cache_bytes = 0
-        page_image_cache_limit = 256 * 1024 * 1024
         try:
             c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1)
             c.setTitle(f"VoterSlips - {cand['name']}")
@@ -414,18 +325,15 @@ def generate_slips_pdf(
             ward_text = _normalize_pdf_text(imp["ward"] if ward_override is None else ward_override)
             area_text = _normalize_pdf_text(imp["voter_area"] if voter_area_override is None else voter_area_override)
             center_text = _normalize_pdf_text((imp["polling_center"] or "") if polling_center is None else polling_center)
-            saved_list_date = imp["election_date"] if "election_date" in imp.keys() else ""
-            candidate_date = cand["election_date"] if "election_date" in cand.keys() else ""
-            election_date_text = _format_bangla_date(saved_list_date or candidate_date)
+            election_date_text = _format_bangla_date(
+                cand["election_date"] if "election_date" in cand.keys() else ""
+            )
             quality_dpi = int(quality_dpi)
             if quality_dpi not in {75, 100, 150, 200, 300}:
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
-            # Cut & Stack revisits several source pages in an interleaved order.
-            # A small byte-bounded LRU prevents re-rendering the same PDF page
-            # once for every stack position while keeping RAM bounded.
+            cached_page_no = None
+            cached_page_image = None
             for idx, row in enumerate(crops_cursor):
-                voter_image = None
-                voter_reader = None
                 voter_serial = str(row["original_serial"] or "") if metadata_mode else ""
                 if metadata_mode:
                     geometry = json.loads(row["crop_geometry"] or "{}")
@@ -434,30 +342,22 @@ def generate_slips_pdf(
                         raise ValueError(f"মূল PDF পৃষ্ঠা পাওয়া যায়নি: {row['page_num']}")
                     source_page = source_doc[page_no]
                     page_rect = source_page.rect
-                    # Reuse page rasters across Cut & Stack's interleaved order.
-                    # At most 256 MiB of decoded page pixels remain resident.
-                    page_image = page_image_cache.pop(page_no, None)
-                    if page_image is not None:
-                        page_image_cache[page_no] = page_image
-                        page_image_is_cached = True
-                    else:
+                    # Render each source page once, then crop all voters on that page
+                    # from the in-memory raster. This avoids 1,860 separate MuPDF
+                    # renders and JPEG encodes for a typical 1,860-voter PDF.
+                    if cached_page_no != page_no:
+                        if cached_page_image is not None:
+                            cached_page_image.close()
                         page_pix = source_page.get_pixmap(
                             matrix=_page_render_matrix(page_rect, quality_dpi),
                             alpha=False, annots=False
                         )
-                        page_image = Image.frombytes(
+                        cached_page_image = Image.frombytes(
                             "RGB", (page_pix.width, page_pix.height), page_pix.samples
                         )
+                        cached_page_no = page_no
                         del page_pix
-                        page_image_bytes = page_image.width * page_image.height * 3
-                        page_image_is_cached = page_image_bytes <= page_image_cache_limit
-                        if page_image_is_cached:
-                            while page_image_cache and page_image_cache_bytes + page_image_bytes > page_image_cache_limit:
-                                _, evicted = page_image_cache.popitem(last=False)
-                                page_image_cache_bytes -= evicted.width * evicted.height * 3
-                                evicted.close()
-                            page_image_cache[page_no] = page_image
-                            page_image_cache_bytes += page_image_bytes
+                    page_image = cached_page_image
                     px0 = max(0, int(round(page_image.width * float(geometry.get("x", 0)))))
                     py0 = max(0, int(round(page_image.height * float(geometry.get("y", 0)))))
                     px1 = min(page_image.width, int(round(page_image.width * (float(geometry.get("x", 0)) + float(geometry.get("w", 1))))))
@@ -466,8 +366,6 @@ def generate_slips_pdf(
                         raise ValueError(f"ভোটার {idx + 1}-এর ক্রপ সীমানা ভুল")
                     voter_image = page_image.crop((px0, py0, px1, py1))
                     voter_reader = ImageReader(voter_image)
-                    if not page_image_is_cached:
-                        page_image.close()
                 else:
                     voter_reader = row["image_path"]
                 slot = idx % per_page
@@ -494,10 +392,6 @@ def generate_slips_pdf(
                     voter_x, voter_y, voter_w, voter_h = boxes["voter"]
                     c.drawImage(voter_reader, voter_x, voter_y, width=voter_w, height=voter_h,
                                 preserveAspectRatio=True, anchor='c', mask='auto')
-                    if voter_image is not None:
-                        voter_image.close()
-                        voter_image = None
-                        voter_reader = None
                     c.setFillColorRGB(0, 0, 0)
                     for key, label, value in (
                         ("center", "ভোট কেন্দ্র:", center_text),
@@ -518,17 +412,6 @@ def generate_slips_pdf(
                         f"ওয়ার্ড নং: {ward_text}",
                         f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
                     ))
-                    continue
-
-                if template_id in {"modern_sidebar", "elegant_banner", "minimal_premium", "bold_hero", "compact_print"}:
-                    _draw_builtin_template(
-                        c, template_id, x, y, w, h, voter_reader, photo_reader, symbol_reader,
-                        cand, center_text, area_text, ward_text, election_date_text, voter_serial, font_name
-                    )
-                    if voter_image is not None:
-                        voter_image.close()
-                        voter_image = None
-                        voter_reader = None
                     continue
 
                 c.setLineWidth(0.75)
@@ -588,13 +471,6 @@ def generate_slips_pdf(
                 crop_w = w - left_col_w - 6
                 crop_h = strip_y - y - 6
                 c.drawImage(voter_reader, crop_x, crop_y, width=crop_w, height=crop_h, preserveAspectRatio=True, anchor='c')
-                if voter_image_buffer is not None:
-                    voter_image_buffer.close()
-                    voter_image_buffer = None
-                if voter_image is not None:
-                    voter_image.close()
-                    voter_image = None
-                    voter_reader = None
     
                 c.setLineWidth(0.4)
                 c.line(x + left_col_w, y, x + left_col_w, header_y)
@@ -615,9 +491,8 @@ def generate_slips_pdf(
                 pass
             raise
         finally:
-            for cached_image in page_image_cache.values():
-                cached_image.close()
-            page_image_cache.clear()
+            if cached_page_image is not None:
+                cached_page_image.close()
             if source_doc is not None:
                 source_doc.close()
         elapsed = round(time.perf_counter() - t0, 2)

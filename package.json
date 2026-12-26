@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.5.0",
-  "description": "VoterSlip Pro v5.5.0 — Voter list import, editable database, candidate templates and cut-stack PDF suite",
+  "version": "5.4.0",
+  "description": "VoterSlip Pro v5.4.0 — Premium voter database and slip design suite",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

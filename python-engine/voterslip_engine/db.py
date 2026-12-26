@@ -58,7 +58,6 @@ def init_db():
                 total_pages INTEGER DEFAULT 0,
                 total_crops INTEGER DEFAULT 0,
                 source_path TEXT DEFAULT '',
-                election_date TEXT DEFAULT '',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -102,8 +101,6 @@ def init_db():
                 conn.execute("ALTER TABLE imports ADD COLUMN polling_center TEXT DEFAULT ''")
             if "source_path" not in cols:
                 conn.execute("ALTER TABLE imports ADD COLUMN source_path TEXT DEFAULT ''")
-            if "election_date" not in cols:
-                conn.execute("ALTER TABLE imports ADD COLUMN election_date TEXT DEFAULT ''")
             crop_cols = [r[1] for r in conn.execute("PRAGMA table_info(voter_crops)").fetchall()]
             if "original_serial" not in crop_cols:
                 conn.execute("ALTER TABLE voter_crops ADD COLUMN original_serial TEXT DEFAULT ''")
