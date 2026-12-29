@@ -176,7 +176,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     setBusy(true);
     try {
       const result = await window.api.rpc('export_house_word', { output_path: output, import_ids: selected });
-      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.` , filePath: result.output_path });
+      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। হাতে Verified করা লাগেনি। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.` , filePath: result.output_path });
       await window.api.openInFolder(result.output_path);
     } catch (error: any) {
       setStatus({ type: 'err', text: 'Word Export হয়নি: ' + error.message });

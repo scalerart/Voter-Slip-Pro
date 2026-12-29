@@ -30,7 +30,16 @@ def handle_request(method: str, params: dict):
         return save_house_record(params)
 
     if method == "export_house_word":
-        return export_house_word(params.get("output_path", ""), params.get("import_ids"))
+        # Ensure every selected crop has an extraction record before exporting.
+        # This is idempotent: existing crop records are skipped, missing records
+        # are extracted in batches. Crucially, no human/manual Verified flag is
+        # required for Word export; warnings are reported in the document.
+        selected_ids = params.get("import_ids") or []
+        if selected_ids:
+            extract_house_records(selected_ids, force=False)
+        result = export_house_word(params.get("output_path", ""), selected_ids or None)
+        result["manual_verification_required"] = False
+        return result
 
     if method == "get_settings":
         return {

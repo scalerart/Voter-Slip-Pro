@@ -142,6 +142,48 @@ class HouseWordTests(unittest.TestCase):
             self.assertEqual(result["total_voters"], 1)
             self.assertEqual(result["needs_attention"], 1)
 
+    def test_export_all_869_unverified_records_without_manual_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "bulk.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, crop_id INTEGER, import_id INTEGER, serial TEXT,
+                    name TEXT, voter_no TEXT, father TEXT, mother TEXT, occupation TEXT,
+                    birth_date TEXT, address TEXT, house_name TEXT, raw_text TEXT,
+                    confidence REAL, source_type TEXT, verified INTEGER
+                );
+                CREATE TABLE imports (
+                    id INTEGER PRIMARY KEY, file_name TEXT, source_path TEXT, district TEXT, upazila TEXT,
+                    union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT, gender TEXT
+                );
+                CREATE TABLE voter_crops (id INTEGER PRIMARY KEY, page_num INTEGER, slot_index INTEGER);
+                INSERT INTO imports VALUES (1,'list.pdf','source.pdf','লক্ষ্মীপুর','রায়পুর','সোনাপুর','৭','','চর বগা','male');
+            """)
+            for index in range(1, 870):
+                conn.execute("INSERT INTO voter_crops VALUES (?, ?, ?)", (index, (index-1)//10+1, (index-1)%10+1))
+                conn.execute("""INSERT INTO house_voters VALUES
+                    (?, ?, 1, ?, ?, ?, 'পিতা', 'মাতা', 'কৃষক', '১২/০৪/১৯৭২',
+                     'রহিম বাড়ি, চরবগা', 'রহিম বাড়ি', 'raw', 40, 'tesseract-page', 0)""",
+                    (index, index, str(index).zfill(4), f'ভোটার {index}', str(510400000000+index)))
+            conn.commit(); conn.close()
+            def test_conn():
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
+                connection.row_factory = sqlite3.Row
+                return connection
+            output = os.path.join(tmp, "all-869.docx")
+            with patch.object(house_word, "get_conn", test_conn):
+                result = house_word.export_house_word(output, [1])
+            self.assertTrue(os.path.isfile(output))
+            self.assertEqual(result["total_voters"], 869)
+            self.assertEqual(result["needs_attention"], 869)
+            self.assertEqual(result["unverified_records_included"], 869)
+            self.assertFalse(result["manual_verification_required"])
+            from docx import Document
+            document = Document(output)
+            self.assertEqual(sum(len(table.rows)-1 for table in document.tables), 869)
+
     def test_save_record_accepts_twelve_digit_voter_number(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "save.sqlite")

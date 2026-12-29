@@ -23,6 +23,13 @@ SPEC = ROOT / "build" / "spec"
 OUT.mkdir(parents=True, exist_ok=True)
 WORK.mkdir(parents=True, exist_ok=True)
 SPEC.mkdir(parents=True, exist_ok=True)
+# Remove a previously bundled executable so a failed PyInstaller run cannot
+# leave a stale engine that electron-builder might package as the new release.
+expected = OUT / ("voterslip_engine.exe" if sys.platform == "win32" else "voterslip_engine")
+if expected.exists():
+    expected.unlink()
+shutil.rmtree(WORK, ignore_errors=True)
+WORK.mkdir(parents=True, exist_ok=True)
 
 args = [
     str(ENGINE / "run_engine.py"),
@@ -46,7 +53,6 @@ args = [
     f"--add-data={ENGINE / 'voterslip_engine' / 'fonts'}{';' if sys.platform == 'win32' else ':'}voterslip_engine/fonts",
 ]
 run(args)
-expected = OUT / ("voterslip_engine.exe" if sys.platform == "win32" else "voterslip_engine")
 if not expected.is_file():
     raise SystemExit(f"PyInstaller output missing: {expected}")
 print(f"Engine ready: {expected}")

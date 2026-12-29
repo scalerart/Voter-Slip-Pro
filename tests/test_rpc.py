@@ -27,6 +27,28 @@ class CandidateRpcTests(unittest.TestCase):
                 self.assertEqual(result[0]["position"], "চেয়ারম্যান")
                 self.assertEqual(result[0]["symbol_name"], "নৌকা")
 
+
+    def test_word_export_runs_idempotent_extraction_and_does_not_require_manual_verification(self):
+        calls = []
+        expected = {"output_path": "out.docx", "total_voters": 869,
+                    "total_houses": 43, "auto_checked": 0, "needs_attention": 869,
+                    "incomplete_records": 0, "duplicate_voter_numbers": 0}
+        def fake_extract(ids, force=False):
+            calls.append(("extract", ids, force))
+            return {"processed": 0, "inserted": 0}
+        def fake_export(path, ids):
+            calls.append(("export", path, ids))
+            return dict(expected)
+        with patch.object(rpc, "extract_house_records", side_effect=fake_extract), \
+             patch.object(rpc, "export_house_word", side_effect=fake_export):
+            result = rpc.handle_request("export_house_word", {
+                "output_path": "out.docx", "import_ids": [4, 5]
+            })
+        self.assertEqual(calls, [("extract", [4, 5], False), ("export", "out.docx", [4, 5])])
+        self.assertEqual(result["total_voters"], 869)
+        self.assertEqual(result["needs_attention"], 869)
+        self.assertFalse(result["manual_verification_required"])
+
     def test_get_candidates_returns_empty_list_when_no_profiles(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = os.path.join(directory, "voterslip-test.db")

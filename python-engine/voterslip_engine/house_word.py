@@ -740,4 +740,5 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     os.replace(temp, destination)
     return {"output_path": destination, "total_voters": len(records), "total_houses": len(groups),
             "auto_checked": len(records) - len(unverified), "needs_attention": len(unverified),
-            "incomplete_records": len(missing), "duplicate_voter_numbers": duplicate_count}
+            "incomplete_records": len(missing), "duplicate_voter_numbers": duplicate_count,
+            "manual_verification_required": False, "unverified_records_included": len(unverified)}
