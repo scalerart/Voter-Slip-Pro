@@ -636,6 +636,7 @@ class EngineValidationTests(unittest.TestCase):
                     crop_columns = {row[1] for row in conn.execute("PRAGMA table_info(voter_crops)")}
                     html_columns = {row[1] for row in conn.execute("PRAGMA table_info(candidates)")}
                     html_table = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='html_templates'").fetchone()
+                    ocr_cache_table = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='page_ocr_cache'").fetchone()
                 finally:
                     conn.close()
             self.assertIn("polling_center", import_columns)
@@ -646,6 +647,7 @@ class EngineValidationTests(unittest.TestCase):
             self.assertIn("manual_adjusted", crop_columns)
             self.assertNotIn("html_template_id", html_columns)
             self.assertIsNone(html_table)
+            self.assertIsNotNone(ocr_cache_table)
 
     def test_storage_root_setting_round_trips(self):
         with tempfile.TemporaryDirectory() as directory:

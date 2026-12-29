@@ -142,6 +142,15 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_house_voters_import ON house_voters(import_id);
             CREATE INDEX IF NOT EXISTS idx_house_voters_house ON house_voters(house_name);
             CREATE INDEX IF NOT EXISTS idx_house_voters_verified ON house_voters(verified);
+            CREATE TABLE IF NOT EXISTS page_ocr_cache (
+                import_id INTEGER NOT NULL,
+                page_num INTEGER NOT NULL,
+                words_json TEXT NOT NULL DEFAULT '[]',
+                word_count INTEGER NOT NULL DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (import_id, page_num),
+                FOREIGN KEY (import_id) REFERENCES imports(id) ON DELETE CASCADE
+            );
             ''')
             cols = [r[1] for r in conn.execute("PRAGMA table_info(imports)").fetchall()]
             if "polling_center" not in cols:

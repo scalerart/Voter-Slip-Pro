@@ -161,9 +161,9 @@ def _text_voter_blocks(page, textpage=None):
             continue
         # Reject cancelled/partial entries. A real voter block must contain
         # a voter-number-like ID and an address field, not just a serial/name.
-        voter_id = re.search(r"[০-৯0-9]{10,13}", value)
-        # PDF text encodings vary between fonts; the 10-13 digit voter ID
-        # plus a multi-line record is a more reliable completeness signal.
+        voter_id = re.search(r"(?:[০-৯0-9]{10,13}|[০-৯0-9]{17})(?![০-৯0-9])", value)
+        # Legacy voter numbers may be 10, 12, 13 or 17 digits. The 10-13
+        # range includes 12-digit IDs; 17-digit IDs are accepted explicitly.
         if not voter_id or len(value.splitlines()) < 5 or x1 <= x0 or y1 <= y0:
             continue
         rect = fitz.Rect(x0, y0, x1, y1)
@@ -553,6 +553,25 @@ def import_voter_pdf(
                         ocr_crop_specs = _ocr_voter_grid_specs(page, ocr_textpage, _has_first_serial(ocr_text))
                         if ocr_crop_specs:
                             ocr_pages_processed += 1
+                        # Cache OCR word boxes produced during import. The house-wise
+                        # Word workflow reuses these page results instead of OCRing
+                        # every imported page a second time.
+                        cached_words = []
+                        for word in page.get_text("words", textpage=ocr_textpage):
+                            if len(word) < 8 or not str(word[4]).strip():
+                                continue
+                            cached_words.append({
+                                "block": int(word[5]), "paragraph": 0, "line": int(word[6]),
+                                "x0": float(word[0]), "y0": float(word[1]),
+                                "x1": float(word[2]), "y1": float(word[3]),
+                                "text": str(word[4]).strip(), "confidence": 90.0,
+                            })
+                        if cached_words:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO page_ocr_cache "
+                                "(import_id, page_num, words_json, word_count) VALUES (?,?,?,?)",
+                                (import_id, page_no + 1, json.dumps(cached_words, ensure_ascii=False), len(cached_words))
+                            )
                     except Exception:
                         # Keep import usable for image-only PDFs even when Tesseract
                         # or Bengali traineddata is not installed; conservative grid

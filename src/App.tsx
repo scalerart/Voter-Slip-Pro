@@ -143,8 +143,8 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const saveRecord = async (record: any) => {
     setBusy(true);
     try {
-      const result = await window.api.rpc('save_house_voter', { ...record, verified: !!record.verified });
-      setStatus({ type: 'ok', text: result.verified ? `সিরিয়াল ${record.serial} সংরক্ষিত ও যাচাইকৃত হয়েছে।` : `সিরিয়াল ${record.serial} সংরক্ষিত হয়েছে; যাচাই এখনো বাকি।` });
+      const result = await window.api.rpc('save_house_voter', { ...record, verified: false });
+      setStatus({ type: 'ok', text: `সিরিয়াল ${record.serial} এর সংশোধিত তথ্য সংরক্ষিত হয়েছে।` });
       await loadRecords();
     } catch (error: any) {
       setStatus({ type: 'err', text: 'তথ্য সংরক্ষণ হয়নি: ' + error.message });
@@ -152,16 +152,16 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       setBusy(false);
     }
   };
-  const extract = async () => {
+  const extract = async (force = false) => {
     if (!selected.length) return setStatus({ type: 'warn', text: 'প্রথমে অন্তত একটি ভোটার PDF নির্বাচন করুন।' });
     setBusy(true);
     setStatus({ type: 'ok', text: 'নির্বাচিত PDF থেকে ভোটার তথ্য সংগ্রহ ও বিশ্লেষণ চলছে...' });
     try {
-      const result = await window.api.rpc('extract_house_voters', { import_ids: selected });
+      const result = await window.api.rpc('extract_house_voters', { import_ids: selected, force });
       await loadRecords();
       setStatus({
         type: result.tesseract_available ? 'ok' : 'warn',
-        text: `${result.message} প্রক্রিয়াকৃত: ${result.processed}, নতুন রেকর্ড: ${result.inserted}, আগে ছিল/বাদ: ${result.already_exists}. সব তথ্য যাচাই করে Verified করুন।`
+        text: `${result.message} প্রক্রিয়াকৃত: ${result.processed}, নতুন: ${result.inserted}, আগে ছিল/বাদ: ${result.already_exists}, অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}.` 
       });
     } catch (error: any) {
       setStatus({ type: 'err', text: 'তথ্য সংগ্রহ ব্যর্থ: ' + error.message });
@@ -176,7 +176,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     setBusy(true);
     try {
       const result = await window.api.rpc('export_house_word', { output_path: output, import_ids: selected });
-      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন যাচাইকৃত ভোটার নিয়ে Word ফাইল তৈরি হয়েছে।`, filePath: result.output_path });
+      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.` , filePath: result.output_path });
       await window.api.openInFolder(result.output_path);
     } catch (error: any) {
       setStatus({ type: 'err', text: 'Word Export হয়নি: ' + error.message });
@@ -191,7 +191,8 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
-  const verifiedCount = records.filter(row => !!row.verified).length;
+  const autoCheckedCount = records.filter(row => !!row.verified).length;
+  const attentionCount = records.length - autoCheckedCount;
   const completeCount = records.filter(row => ['serial','name','voter_no','father','mother','occupation','birth_date','address','house_name'].every(k => String(row[k] || '').trim())).length;
   const fields: [string,string][] = [
     ['serial','ক্রমিক'],['name','নাম'],['voter_no','ভোটার নং'],['father','পিতা'],['mother','মাতা'],
@@ -201,11 +202,11 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   return <div className="space-y-5">
     <div>
       <h2 className="text-2xl font-bold text-white">{tr('বাড়িভিত্তিক Word ভোটার তালিকা','House-wise Word Voter Register')}</h2>
-      <p className="mt-1 text-sm text-slate-400">{tr('সম্পূর্ণ ইম্পোর্ট করা ভোটার তালিকা থেকে তথ্য সংগ্রহ, যাচাই, বাড়ি অনুযায়ী সাজানো এবং A4 Word ফাইল তৈরি করুন।','Extract, verify, group and export all imported voters into an A4 Word document.')}</p>
+      <p className="mt-1 text-sm text-slate-400">{tr('সম্পূর্ণ ইম্পোর্ট করা ভোটার তালিকা থেকে স্বয়ংক্রিয়ভাবে তথ্য সংগ্রহ, মান-পরীক্ষা, বাড়ি অনুযায়ী সাজানো এবং A4 Word ফাইল তৈরি করুন।','Automatically extract, validate, group and export imported voters into an A4 Word document.')}</p>
     </div>
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {[
-        ['নির্বাচিত PDF',selected.length],['মোট রেকর্ড',records.length],['যাচাইকৃত',verifiedCount],['অসম্পূর্ণ',records.length-completeCount]
+        ['নির্বাচিত PDF',selected.length],['মোট রেকর্ড',records.length],['অটো-চেক সম্পূর্ণ',autoCheckedCount],['সতর্কতা',attentionCount]
       ].map(([label,value])=><div key={String(label)} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3"><div className="text-xs text-slate-400">{label}</div><div className="mt-1 text-xl font-bold text-white">{value}</div></div>)}
     </div>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
@@ -217,22 +218,23 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
         </label>)}
       </div> : <p className="text-sm text-amber-300">প্রথমে Import Voter PDF থেকে ভোটার তালিকা ইম্পোর্ট করুন।</p>}
       <div className="flex flex-wrap gap-2">
-        <button disabled={busy || !selected.length} onClick={extract} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileSpreadsheet size={16}/> {tr('তথ্য সংগ্রহ / OCR চালান','Extract voter data')}</button>
+        <button disabled={busy || !selected.length} onClick={()=>extract(false)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileSpreadsheet size={16}/> {tr('তথ্য সংগ্রহ / OCR চালান','Extract voter data')}</button>
+        <button disabled={busy || !selected.length} onClick={()=>extract(true)} className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 px-4 py-2.5 text-sm font-semibold text-amber-200 disabled:opacity-40"><FileCheck2 size={16}/> পুরোনো OCR ফলাফল নতুন করে তৈরি</button>
         <button disabled={busy || !selected.length || !records.length} onClick={exportWord} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileText size={16}/> {tr('Word ফাইল তৈরি করুন','Create Word document')}</button>
         <button disabled={loadingRecords || !selected.length} onClick={loadRecords} className="inline-flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-200 disabled:opacity-40"><FileCheck2 size={16}/> রিফ্রেশ</button>
       </div>
-      <p className="text-xs text-amber-300">নির্ভুলতার নিয়ম: OCR-এর তথ্য প্রথমে Pending থাকবে। প্রতিটি ভোটারের তথ্য মূল PDF-এর সঙ্গে মিলিয়ে সম্পাদনা করে Verified না করা পর্যন্ত Word Export হবে না।</p>
+      <p className="text-xs text-emerald-300">স্বয়ংক্রিয় ব্যবস্থা: PDF Text Layer ও Bengali OCR থেকে তথ্য সংগ্রহ করে নম্বরের দৈর্ঘ্য, তারিখ, প্রয়োজনীয় ফিল্ড, অসম্পূর্ণতা ও ডুপ্লিকেট পরীক্ষা করা হয়। Word Export-এর আগে হাতে Verified করা বাধ্যতামূলক নয়। OCR-এ অস্পষ্ট অংশ অনুমান করে পূরণ করা হয় না; সেগুলো সতর্কতা হিসেবে দেখানো হয়।</p>
     </section>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">তথ্য যাচাই ও সম্পাদনা</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder="সিরিয়াল / নাম / বাড়ি খুঁজুন" className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">স্বয়ংক্রিয়ভাবে সংগৃহীত তথ্য · প্রয়োজনে সম্পাদনা</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder="সিরিয়াল / নাম / বাড়ি খুঁজুন" className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
       {loadingRecords ? <p className="p-6 text-center text-slate-400">লোড হচ্ছে...</p> : !visible.length ? <p className="p-8 text-center text-sm text-slate-500">এখনো কোনো রেকর্ড নেই। প্রথমে তথ্য সংগ্রহ করুন।</p> : <div className="space-y-3">
         {visible.map(row=><div key={row.id} className={`rounded-xl border p-3 ${row.verified ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/20 bg-slate-950/70'}`}>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : `OCR confidence ${row.confidence}%`}</div><label className="flex items-center gap-2 text-xs text-emerald-300"><input type="checkbox" checked={!!row.verified} onChange={e=>patchRecord(row.id,'verified',e.target.checked)} className="accent-emerald-500"/> মূল PDF দেখে যাচাই করেছি</label></div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : row.source_type.includes('cached-ocr') ? 'Import-time OCR cache' : `OCR / Text score ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
             {fields.map(([key,label])=><label key={key} className="flex flex-col gap-1 text-[11px] text-slate-400">{label}<input value={row[key] || ''} onChange={e=>patchRecord(row.id,key,e.target.value)} className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"/></label>)}
           </div>
           <details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{row.raw_text || 'PDF Text Layer / OCR text পাওয়া যায়নি। মূল PDF দেখে তথ্য পূরণ করুন।'}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>মূল PDF ফাইল দেখুন</button></details>
-          <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">তথ্য সংরক্ষণ করুন</button></div>
+          <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">সংশোধিত তথ্য সংরক্ষণ</button></div>
         </div>)}
         <div className="flex items-center justify-between text-xs text-slate-400"><span>{filtered.length}টি রেকর্ড · পৃষ্ঠা {page+1}/{pageCount}</span><div className="flex gap-2"><button disabled={page===0} onClick={()=>setPage(v=>Math.max(0,v-1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">আগের</button><button disabled={page+1>=pageCount} onClick={()=>setPage(v=>Math.min(pageCount-1,v+1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">পরের</button></div></div>
       </div>}
@@ -909,7 +911,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.10.1</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.10.2</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>

@@ -32,7 +32,7 @@ class HouseWordTests(unittest.TestCase):
 
 
 
-    def test_export_blocks_duplicate_voter_numbers(self):
+    def test_export_reports_duplicate_voter_numbers_without_blocking(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "duplicates.sqlite")
             conn = sqlite3.connect(db_path)
@@ -64,8 +64,34 @@ class HouseWordTests(unittest.TestCase):
                 connection.row_factory = sqlite3.Row
                 return connection
             with patch.object(house_word, "get_conn", test_conn):
-                with self.assertRaisesRegex(ValueError, "একই ভোটার নম্বর"):
-                    house_word.export_house_word(os.path.join(tmp, "duplicates.docx"), [1])
+                result = house_word.export_house_word(os.path.join(tmp, "duplicates.docx"), [1])
+            self.assertTrue(os.path.isfile(result["output_path"]))
+            self.assertEqual(result["total_voters"], 2)
+            self.assertEqual(result["duplicate_voter_numbers"], 1)
+
+
+    def test_parser_ignores_ocr_serial_noise_before_voter_number_label(self):
+        raw = """০০০৬. নাম: বাবুল মিয়া
+17 নং:
+৫১০৪০৬৫০৮২৯৪
+পিতা: নুরুল ইসলাম
+মাতা: রহিমা
+পেশা: ব্যবসা, জন্ম তারিখ: ০২/১২/১৯৬৫
+ঠিকানা: নুরুল ইসলাম বাড়ি, চরবগা"""
+        row = house_word._parse_record(raw, "০০০৬")
+        self.assertEqual(row["voter_no"], "৫১০৪০৬৫০৮২৯৪")
+        self.assertEqual(row["serial"], "০০০৬")
+
+    def test_detects_legacy_font_map_corruption(self):
+        self.assertTrue(house_word._looks_corrupt_pdf_text("Ïভাটার নং: ১২৩"))
+        self.assertFalse(house_word._looks_corrupt_pdf_text(self.SAMPLE))
+
+    def test_twelve_digit_legacy_voter_number_is_valid(self):
+        row = house_word._parse_record(self.SAMPLE, "০০০১")
+        self.assertEqual(len(house_word._digits(row["voter_no"])), 12)
+        score, warnings = house_word._quality(row, 100, "pdf-text")
+        self.assertNotIn("ভোটার নম্বরের দৈর্ঘ্য অস্বাভাবিক", warnings)
+        self.assertGreaterEqual(score, 90)
 
     def test_ocr_words_are_assigned_only_to_their_voter_crop(self):
         from fitz import Rect
@@ -78,7 +104,7 @@ class HouseWordTests(unittest.TestCase):
         self.assertEqual(text, "নাম: শাহ")
         self.assertEqual(confidence, 89)
 
-    def test_export_requires_verified_records(self):
+    def test_export_does_not_require_manual_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "test.sqlite")
             conn = sqlite3.connect(db_path)
@@ -111,8 +137,40 @@ class HouseWordTests(unittest.TestCase):
                 connection.row_factory = sqlite3.Row
                 return connection
             with patch.object(house_word, "get_conn", test_conn):
-                with self.assertRaisesRegex(ValueError, "যাচাই"):
-                    house_word.export_house_word(os.path.join(tmp, "out.docx"), [1])
+                result = house_word.export_house_word(os.path.join(tmp, "out.docx"), [1])
+            self.assertTrue(os.path.isfile(result["output_path"]))
+            self.assertEqual(result["total_voters"], 1)
+            self.assertEqual(result["needs_attention"], 1)
+
+    def test_save_record_accepts_twelve_digit_voter_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "save.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, serial TEXT, name TEXT, voter_no TEXT,
+                    father TEXT, mother TEXT, occupation TEXT, birth_date TEXT,
+                    address TEXT, house_name TEXT, verified INTEGER, updated_at TEXT
+                );
+                INSERT INTO house_voters VALUES
+                (1,'০০০১','নাম','৫১০৪০৬২৯৯৮৩৪','পিতা','মাতা','কৃষক','১২/০৪/১৯৭২',
+                 'বাড়ি, গ্রাম','বাড়ি',0,'');
+            """)
+            conn.commit(); conn.close()
+            def test_conn():
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
+                connection.row_factory = sqlite3.Row
+                return connection
+            with patch.object(house_word, "get_conn", test_conn):
+                result = house_word.save_record({
+                    "id": 1, "serial": "০০০১", "name": "নাম", "voter_no": "৫১০৪০৬২৯৯৮৩৪",
+                    "father": "পিতা", "mother": "মাতা", "occupation": "কৃষক",
+                    "birth_date": "১২/০৪/১৯৭২", "address": "বাড়ি, গ্রাম", "house_name": "বাড়ি"
+                })
+            self.assertTrue(result["saved"])
+            conn = sqlite3.connect(db_path)
+            self.assertEqual(conn.execute("SELECT voter_no FROM house_voters WHERE id=1").fetchone()[0], "৫১০৪০৬২৯৯৮৩৪")
+            conn.close()
 
     def test_export_creates_docx_grouped_by_house_after_verification(self):
         with tempfile.TemporaryDirectory() as tmp:

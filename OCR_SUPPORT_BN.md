@@ -1,12 +1,21 @@
-# বাংলা OCR ও Scanned PDF Support
+# বাংলা OCR ও Scanned PDF Support — v5.10.2
 
-VoterSlip Pro v5.5.0 supports two import paths:
+## Import path
+- Valid Unicode text-layer PDFs are read directly.
+- PDFs with legacy embedded-font mapping (garbled text such as `Ï`/`Ú`) are treated as unreadable text sources and routed to Bengali OCR.
+- Scanned/image-only PDFs use Tesseract Bengali+English (`ben+eng`) to locate voter cells and extract field text.
+- OCR word boxes created during PDF import are cached by import/page and reused by House-wise Word extraction. This avoids a second full-page OCR pass for newly imported files.
+- If page-level OCR leaves structural warnings, a focused cell OCR pass is attempted only for that voter cell.
 
-- Text-layer PDF: voter serial/name anchors and complete text blocks are used directly.
-- Scanned/image-only PDF: bundled Tesseract OCR (`ben+eng`) is attempted to locate serial/name anchors. The software then crops the complete 3-column voter cell, not only OCR-recognized text.
+## Automatic checks and export
+- Recognizes 10-, 12-, 13- and 17-digit voter-number patterns.
+- Checks missing fields, date format, duplicate voter numbers, duplicate parent values and likely OCR field contamination.
+- Manual `Verified` marking is not required for Word export. Records with warnings remain exportable and are counted in the DOCX summary.
+- Missing values are printed as `তথ্য পাওয়া যায়নি`; the software does not invent names, IDs, dates or house names.
+- Entries explicitly identified as cancelled/migrated by the source/OCR are excluded.
 
-For the described Election Commission layout, OCR grid fallback keeps all 15 cells on the first voter page and all 18 cells on subsequent pages. If OCR misses a serial, the corresponding cell is retained as an unverified crop rather than silently dropped. Those entries appear as unverified serials and should be checked in the crop review workflow.
+## Windows OCR runtime
+The GitHub Actions Windows workflow installs Tesseract and verifies `ben.traineddata` and `eng.traineddata` before building. It bundles the OCR runtime under `resources/tesseract` and configures `PATH` and `TESSDATA_PREFIX` for the Python engine. For local builds, install Tesseract with Bengali and English language data and make `tesseract.exe` available on PATH, or use the GitHub Actions build workflow.
 
-The Windows GitHub Actions workflow installs Tesseract and checks that `ben.traineddata` and `eng.traineddata` are present before building the installer. The runtime is bundled under `resources/tesseract` and exposed to the Python engine through `PATH` and `TESSDATA_PREFIX`.
-
-OCR is not a guarantee of perfect text recognition on every scan. Low-resolution, skewed, blurred, or unusually formatted PDFs still require preview/review; the source image itself is preserved in the generated slip.
+## Accuracy and performance limits
+OCR is probabilistic, not an authoritative identity check. A damaged, low-resolution or skewed source may produce wrong characters even when format checks pass. The program does not claim that structural checks authenticate voter details against the Election Commission master database. Valid text-layer PDFs are fast; OCR-heavy scans take time proportional to page count and PC performance. A fixed few-second guarantee for thousands of scanned records is not technically supportable on every computer.

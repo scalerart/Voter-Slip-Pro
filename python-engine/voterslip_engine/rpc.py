@@ -21,7 +21,7 @@ def handle_request(method: str, params: dict):
         return {"ok": True}
 
     if method == "extract_house_voters":
-        return extract_house_records(params.get("import_ids", []))
+        return extract_house_records(params.get("import_ids", []), force=bool(params.get("force", False)))
 
     if method == "get_house_voters":
         return get_house_records(params.get("import_ids"))

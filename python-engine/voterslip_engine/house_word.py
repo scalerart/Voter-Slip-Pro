@@ -23,12 +23,12 @@ from .db import get_conn
 FIELDS = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
 LABELS = {
     "name": r"(?:নাম|নামঃ)\s*[:：]?\s*",
-    "voter_no": r"(?:ভোটার\s*(?:নং|নম্বর)|ভোটার\s*আইডি)\s*[:：]?\s*",
+    "voter_no": r"(?:(?:ভোটার\s*)?নং|ভোটার\s*নম্বর|ভোটার\s*আইডি)\s*[:：]?\s*",
     "father": r"(?:পিতা|পিতার\s*নাম)\s*[:：]?\s*",
     "mother": r"(?:মাতা|মাতার\s*নাম)\s*[:：]?\s*",
     "occupation": r"(?:পেশা)\s*[:：]?\s*",
-    "birth_date": r"(?:জন্ম\s*তারিখ|জন্মতারিখ)\s*[:：]?\s*",
-    "address": r"(?:ঠিকানা|বর্তমান\s*ঠিকানা)\s*[:：]?\s*",
+    "birth_date": r"(?:(?:জন্ম\s*)?তারিখ|জন্মতারিখ)\s*[:：]?\s*",
+    "address": r"(?:ঠিকানা|বর্তমান\s*ঠিকানা|(?<![\u0980-\u09FF])না)\s*[:：]?\s*",
 }
 BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 EN_TO_BN = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
@@ -36,6 +36,14 @@ EN_TO_BN = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 
 def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip(" \t\r\n:：|")
+
+
+def _looks_corrupt_pdf_text(value: str) -> bool:
+    """Detect legacy embedded-font mojibake that is non-empty but unusable."""
+    text = str(value or "")
+    # The uploaded Bangladesh voter-list PDF uses a legacy embedded font map;
+    # PyMuPDF emits Latin symbols such as Ï/Ú in place of Bengali glyphs.
+    return any(char in text for char in ("Ï", "Ú", "Ð", "Ø", "Þ", "Ý"))
 
 
 def _house_from_address(address: str) -> str:
@@ -70,13 +78,120 @@ def _parse_record(raw_text: str, fallback_serial: str = "") -> dict:
         if key != "address":
             value = re.sub(r"[,，;；]+$", "", value).strip()
         result[key] = value
-    if result["voter_no"]:
-        digits = re.sub(r"[^0-9]", "", result["voter_no"].translate(BN_DIGITS))
-        if digits:
-            result["voter_no"] = digits.translate(EN_TO_BN)
+    # Prefer the digits on the actual voter-number line. A field-span parser
+    # can otherwise accidentally absorb a trailing OCR artifact from the next line.
+    voter_line_digits = ""
+    for line in text.splitlines():
+        label_match = re.search(r"(?:নং|নম্বর|ভোটার)", line)
+        if label_match:
+            # Ignore OCR noise before the label (e.g. "17 নং" where 17 is
+            # a misread serial), and read only the value after the label.
+            candidate = _digits(line[label_match.end():])
+            if len(candidate) in {10, 12, 13, 17}:
+                voter_line_digits = candidate
+                break
+    if not voter_line_digits:
+        # Some OCR layouts place the number on the line immediately after a
+        # damaged "নং" label. Accept only an exact known width, never a prefix.
+        for line in text.splitlines():
+            candidate = _digits(line)
+            if len(candidate) in {10, 12, 13, 17}:
+                voter_line_digits = candidate
+                break
+    if voter_line_digits:
+        result["voter_no"] = voter_line_digits.translate(EN_TO_BN)
+    else:
+        result["voter_no"] = ""
     if result["birth_date"]:
         result["birth_date"] = re.sub(r"[0-9]", lambda m: m.group().translate(EN_TO_BN),
                                       result["birth_date"].translate(BN_DIGITS))
+
+    # Trim OCR label debris accidentally captured at field boundaries.
+    if result["name"]:
+        result["name"] = re.sub(r"\s+[A-Za-z]{1,4}\W*$", "", result["name"], flags=re.I).strip()
+    if result["occupation"]:
+        result["occupation"] = re.sub(r"^[^\u0980-\u09FF0-9]+", "", result["occupation"]).strip(" ,;:-")
+    if result["birth_date"]:
+        dm = re.search(r"[০-৯0-9]{1,2}\s*[/.-]\s*[০-৯0-9]{1,2}\s*[/.-]\s*[০-৯0-9]{4}", result["birth_date"])
+        if dm:
+            result["birth_date"] = dm.group(0)
+    if result["father"]:
+        result["father"] = re.sub(r"^[I|l:：]+\s*", "", result["father"]).strip()
+    if result["mother"]:
+        result["mother"] = re.sub(r"^[I|l:：]+\s*", "", result["mother"]).strip()
+
+    # OCR can misread short Bengali labels (e.g. পিতা -> I, ভোটার -> TT).
+    # Recover fields conservatively from the standard voter-card line order:
+    # name, voter number, father, mother, occupation/date, address.
+    lines = [_clean(line) for line in text.splitlines() if _clean(line)]
+    if not result["name"]:
+        for line in lines[:3]:
+            name_match = re.search(r"(?:নাম|নামঃ)\s*[:：]?\s*(.+)$", line)
+            if name_match:
+                result["name"] = _clean(name_match.group(1))
+                break
+    voter_line_index = -1
+    if not result["voter_no"]:
+        for idx, line in enumerate(lines):
+            if re.search(r"নং|নম্বর|ভোটার", line):
+                digits = _digits(line)
+                if len(digits) in {10, 12, 13, 17}:
+                    result["voter_no"] = digits.translate(EN_TO_BN)
+                    voter_line_index = idx
+                    break
+        if not result["voter_no"]:
+            for idx, line in enumerate(lines):
+                digits = _digits(line)
+                if len(digits) in {10, 12, 13, 17}:
+                    result["voter_no"] = digits.translate(EN_TO_BN)
+                    voter_line_index = idx
+                    break
+    else:
+        for idx, line in enumerate(lines):
+            if re.search(r"নং|নম্বর|ভোটার", line) and len(_digits(line)) >= 10:
+                voter_line_index = idx
+                break
+
+    if voter_line_index >= 0:
+        following = lines[voter_line_index + 1:]
+        plain_values = []
+        address_started = False
+        for line in following:
+            if re.search(r"ঠিকানা|না\s*[:：]", line) or ("," in line and re.search(r"বাড়|বাড়|পাটওয়ারী|বেপারী|হাওলাদার", line)):
+                address_started = True
+                continue
+            if address_started or re.search(r"পেশা|জন্ম|তারিখ", line):
+                continue
+            value = re.sub(r"^(?:পিতা|পিতার নাম|মাতা|মাতার নাম)\s*[:：]?\s*", "", line)
+            value = re.sub(r"^[I|l:：]+\s*", "", value).strip()
+            if value and not re.search(r"কর্তন করা হয়েছে", value):
+                plain_values.append(value)
+        if not result["father"] and plain_values:
+            result["father"] = plain_values[0]
+        if not result["mother"] and len(plain_values) > 1:
+            result["mother"] = plain_values[1]
+
+    if not result["birth_date"]:
+        date_match = re.search(r"([০-৯0-9]{1,2}\s*[/.-]\s*[০-৯0-9]{1,2}\s*[/.-]\s*[০-৯0-9]{4})", text)
+        if date_match:
+            result["birth_date"] = re.sub(r"[0-9]", lambda m: m.group().translate(EN_TO_BN),
+                                          date_match.group(1).translate(BN_DIGITS))
+    if not result["occupation"]:
+        for line in lines:
+            if re.search(r"জন্ম|তারিখ", line) and re.search(r"[/.-]\s*[০-৯0-9]{4}", line):
+                before_date = re.split(r"(?:জন্ম\s*)?তারিখ\s*[:：]?", line, maxsplit=1)[0]
+                before_date = re.sub(r"^পেশা\s*[:：]?\s*", "", before_date)
+                before_date = re.sub(r"^[^ঀ-৿]+", "", before_date)
+                result["occupation"] = _clean(before_date.strip(" ,;:-"))
+                if result["occupation"]:
+                    break
+    if not result["address"]:
+        for line in reversed(lines):
+            candidate = re.sub(r"^(?:ঠিকানা|বর্তমান ঠিকানা)\s*[:：]?\s*", "", line)
+            if "," in candidate and re.search(r"বাড়|বাড়|বাড়ি|বাড়ি|হাওলাদার|পাটওয়ারী|বেপারী|ভূইয়া", candidate):
+                result["address"] = _clean(candidate)
+                break
+
     result["house_name"] = _house_from_address(result["address"])
     return result
 
@@ -90,7 +205,7 @@ def _ocr_page_words(page: fitz.Page) -> tuple[list[dict], float]:
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
     png = pix.tobytes("png")
     proc = subprocess.run(
-        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", "6", "tsv"],
+        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", "3", "tsv"],
         input=png, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
     )
     if proc.returncode != 0:
@@ -136,7 +251,96 @@ def _ocr_words_in_rect(words: list[dict], rect: fitz.Rect) -> tuple[str, float]:
     )
 
 
-def extract_records(import_ids: list[int]) -> dict:
+
+def _ocr_crop_text(page: fitz.Page, rect: fitz.Rect, psm: int = 6) -> tuple[str, float]:
+    """Run focused OCR on a single voter cell only when page OCR is incomplete."""
+    binary = shutil.which("tesseract")
+    if not binary:
+        return "", 0.0
+    pix = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), clip=rect, alpha=False, annots=False)
+    proc = subprocess.run(
+        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", str(psm), "tsv"],
+        input=pix.tobytes("png"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45,
+    )
+    if proc.returncode != 0:
+        return "", 0.0
+    grouped = {}
+    scores = []
+    for line in proc.stdout.decode("utf-8", "replace").splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) < 12 or not parts[11].strip():
+            continue
+        try:
+            confidence = float(parts[10])
+            if confidence < 0:
+                continue
+            x, y = float(parts[6]), float(parts[7])
+        except ValueError:
+            continue
+        key = (int(parts[2]), int(parts[3]), int(parts[4]))
+        grouped.setdefault(key, []).append((x, y, parts[11].strip()))
+        scores.append(confidence)
+    lines = []
+    for _, items in sorted(grouped.items(), key=lambda item: min(v[1] for v in item[1])):
+        lines.append(" ".join(value for _, _, value in sorted(items)))
+    return "\n".join(lines), (sum(scores) / len(scores) if scores else 0.0)
+
+
+def _digits(value: str) -> str:
+    return re.sub(r"[^0-9]", "", str(value or "").translate(BN_DIGITS))
+
+
+def _valid_date(value: str) -> bool:
+    raw = str(value or "").strip().translate(BN_DIGITS)
+    match = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", raw)
+    if not match:
+        return False
+    day, month, year = map(int, match.groups())
+    return 1 <= day <= 31 and 1 <= month <= 12 and 1900 <= year <= 2100
+
+
+def _quality(parsed: dict, confidence: float, source_type: str) -> tuple[int, list[str]]:
+    """Structural quality checks; never claim OCR text is factually verified."""
+    warnings = []
+    if not parsed.get("serial"):
+        warnings.append("ক্রমিক পাওয়া যায়নি")
+    if len(_digits(parsed.get("voter_no", ""))) not in {10, 12, 13, 17}:
+        warnings.append("ভোটার নম্বরের দৈর্ঘ্য অস্বাভাবিক")
+    for field, label in (("name", "নাম"), ("father", "পিতার নাম"), ("mother", "মাতার নাম"),
+                         ("occupation", "পেশা"), ("birth_date", "জন্ম তারিখ"), ("address", "ঠিকানা")):
+        if not _clean(parsed.get(field, "")):
+            warnings.append(f"{label} পাওয়া যায়নি")
+    if parsed.get("birth_date") and not _valid_date(parsed["birth_date"]):
+        warnings.append("জন্ম তারিখের বিন্যাস যাচাইযোগ্য নয়")
+    if not parsed.get("house_name"):
+        warnings.append("বাড়ির নাম নির্ধারণ করা যায়নি")
+    if parsed.get("father") and parsed.get("mother") and _clean(parsed["father"]) == _clean(parsed["mother"]):
+        warnings.append("পিতা ও মাতার তথ্য একই এসেছে")
+    for field in ("name", "father", "mother"):
+        value = _clean(parsed.get(field, ""))
+        if re.search(r"\s+[A-Za-z]{1,3}$", value):
+            warnings.append(f"{field} ফিল্ডে OCR-এর অতিরিক্ত অক্ষর থাকতে পারে")
+    occupation = _clean(parsed.get("occupation", ""))
+    if occupation and re.search(r"(.+)\s+\1$", occupation):
+        warnings.append("পেশার তথ্য পুনরাবৃত্ত হয়েছে")
+    for field in ("name", "father", "mother", "occupation"):
+        value = _clean(parsed.get(field, ""))
+        if re.search(r"(?:ভোটার\s*)?নং\s*[:：]?\s*[০-৯0-9]{5,}|ঠিকানা\s*[:：]", value):
+            warnings.append(f"{field} ফিল্ডে অন্য তথ্য মিশে গেছে")
+    # Deterministic structural score only; it is not an OCR probability or
+    # proof that names/IDs match the Election Commission master database.
+    fields = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
+    present = sum(bool(_clean(parsed.get(k, ""))) for k in fields)
+    score = round((present / len(fields)) * 80 + (20 if not warnings else 0))
+    return min(100, score), warnings
+
+
+def extract_records(import_ids: list[int], force: bool = False) -> dict:
+    """Extract all selected records, OCR once per page, then bulk-write to SQLite.
+
+    Text-layer extraction is preferred. OCR supplements incomplete text-layer
+    records. Database writes are batched to avoid opening a connection per voter.
+    """
     ids = sorted({int(v) for v in import_ids if int(v) > 0})
     if not ids:
         raise ValueError("কমপক্ষে একটি ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন")
@@ -151,15 +355,29 @@ def extract_records(import_ids: list[int]) -> dict:
             WHERE i.id IN ({placeholders})
             ORDER BY i.id, c.page_num, c.slot_index
         """, ids).fetchall()
-        existing = {int(r[0]) for r in conn.execute(
-            f"SELECT crop_id FROM house_voters WHERE import_id IN ({placeholders})", ids
-        ).fetchall()}
+        if force:
+            conn.execute(f"DELETE FROM house_voters WHERE import_id IN ({placeholders})", ids)
+            existing = set()
+        else:
+            existing = {int(r[0]) for r in conn.execute(
+                f"SELECT crop_id FROM house_voters WHERE import_id IN ({placeholders})", ids
+            ).fetchall()}
+        try:
+            cache_rows = conn.execute(
+                f"SELECT import_id, page_num, words_json FROM page_ocr_cache WHERE import_id IN ({placeholders})", ids
+            ).fetchall()
+        except Exception:
+            cache_rows = []
     if not rows:
         raise ValueError("নির্বাচিত তালিকায় কোনো ভোটার ক্রপ পাওয়া যায়নি")
-    extracted = inserted = skipped = 0
+
+    processed = skipped = 0
+    pending = []
     tesseract_available = bool(shutil.which("tesseract"))
-    documents = {}
-    ocr_pages = {}
+    documents: dict[str, fitz.Document] = {}
+    ocr_pages: dict[tuple[str, int], tuple[list[dict], float]] = {}
+    cached_ocr = {(int(r["import_id"]), int(r["page_num"])): json.loads(r["words_json"] or "[]") for r in cache_rows}
+    required_fields = ("name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
     try:
         for row in rows:
             crop_id = int(row["crop_id"])
@@ -173,72 +391,143 @@ def extract_records(import_ids: list[int]) -> dict:
             if source not in documents:
                 documents[source] = fitz.open(source)
             pdf = documents[source]
-            geometry = json.loads(row["crop_geometry"] or "{}")
             page_index = int(row["page_num"]) - 1
             if page_index < 0 or page_index >= len(pdf):
                 skipped += 1
                 continue
             page = pdf[page_index]
             bounds = page.rect
-            rect = fitz.Rect(
-                bounds.x0 + float(geometry.get("x", 0)) * bounds.width,
-                bounds.y0 + float(geometry.get("y", 0)) * bounds.height,
-                bounds.x0 + (float(geometry.get("x", 0)) + float(geometry.get("w", 1))) * bounds.width,
-                bounds.y0 + (float(geometry.get("y", 0)) + float(geometry.get("h", 1))) * bounds.height,
-            ) & bounds
+            try:
+                geometry = json.loads(row["crop_geometry"] or "{}")
+                rect = fitz.Rect(
+                    bounds.x0 + float(geometry.get("x", 0)) * bounds.width,
+                    bounds.y0 + float(geometry.get("y", 0)) * bounds.height,
+                    bounds.x0 + (float(geometry.get("x", 0)) + float(geometry.get("w", 1))) * bounds.width,
+                    bounds.y0 + (float(geometry.get("y", 0)) + float(geometry.get("h", 1))) * bounds.height,
+                ) & bounds
+            except (TypeError, ValueError, json.JSONDecodeError):
+                rect = bounds
             raw = page.get_text("text", clip=rect, sort=True).strip()
             fallback_serial = str(row["original_serial"] or "")
-            parsed = _parse_record(raw, fallback_serial)
-            required_fields = ("name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
-            parsed_count = sum(bool(parsed.get(field)) for field in required_fields)
-            confidence = 100.0 if raw else 0.0
-            source_type = "pdf-text"
-            # Some PDFs contain broken font maps: extracted text is non-empty but not readable.
-            # In that case use one OCR pass per page and merge only fields missing from text extraction.
-            if tesseract_available and (not raw or parsed_count < 5):
-                ocr_key = (source, page_index)
-                if ocr_key not in ocr_pages:
-                    ocr_pages[ocr_key] = _ocr_page_words(page)
-                ocr_raw, confidence = _ocr_words_in_rect(ocr_pages[ocr_key][0], rect)
-                ocr_parsed = _parse_record(ocr_raw, fallback_serial)
-                ocr_count = sum(bool(ocr_parsed.get(field)) for field in required_fields)
-                if ocr_count > parsed_count:
-                    # Prefer the OCR parse as a whole when it recognizes more labeled fields;
-                    # mixing fragments from a broken PDF font map can silently corrupt names.
-                    parsed = ocr_parsed
-                    if fallback_serial:
-                        parsed["serial"] = fallback_serial
-                    raw = (raw + "\n[OCR]\n" + ocr_raw).strip() if raw else ocr_raw
-                    source_type = "pdf-text+ocr" if parsed_count else "tesseract-page"
-                elif not raw:
-                    raw = ocr_raw
-                    source_type = "tesseract-page"
-            elif not raw:
-                source_type = "needs-ocr"
-            parsed["house_name"] = _house_from_address(parsed.get("address", ""))
-            with get_conn() as conn:
-                cur = conn.execute("""
-                    INSERT OR IGNORE INTO house_voters
-                    (crop_id, import_id, serial, name, voter_no, father, mother, occupation,
-                     birth_date, address, house_name, raw_text, confidence, source_type, verified)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
-                """, (
-                    crop_id, int(row["import_id"]), parsed["serial"], parsed["name"],
-                    parsed["voter_no"], parsed["father"], parsed["mother"], parsed["occupation"],
-                    parsed["birth_date"], parsed["address"], parsed["house_name"], raw,
-                    round(confidence, 1), source_type
-                ))
-                if cur.rowcount == 1:
-                    inserted += 1
-            extracted += 1
+            if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", raw):
+                skipped += 1
+                continue
+            text_is_corrupt = _looks_corrupt_pdf_text(raw)
+            text_parsed = _parse_record(raw, fallback_serial) if not text_is_corrupt else {field: "" for field in FIELDS}
+            parsed = dict(text_parsed)
+            confidence = 100.0 if raw and not text_is_corrupt else 0.0
+            source_type = "pdf-text" if raw and not text_is_corrupt else "needs-ocr"
+            ocr_raw = ""
+
+            cache_key = (int(row["import_id"]), page_index + 1)
+            can_ocr = tesseract_available or cache_key in cached_ocr
+            if can_ocr and (text_is_corrupt or not all(_clean(text_parsed.get(f, "")) for f in required_fields)):
+                key = (source, page_index)
+                if key not in ocr_pages:
+                    if cache_key in cached_ocr:
+                        ocr_pages[key] = (cached_ocr[cache_key], 0.0)
+                    elif tesseract_available:
+                        ocr_pages[key] = _ocr_page_words(page)
+                    else:
+                        ocr_pages[key] = ([], 0.0)
+                page_ocr_raw, page_conf = _ocr_words_in_rect(ocr_pages[key][0], rect)
+                if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", page_ocr_raw) or ("করা হয়েছে" in page_ocr_raw and not re.search(r"[০-৯0-9]{10,17}", page_ocr_raw)):
+                    skipped += 1
+                    continue
+                page_ocr_parsed = _parse_record(page_ocr_raw, fallback_serial)
+                if text_is_corrupt:
+                    parsed = dict(page_ocr_parsed)
+                else:
+                    for field in FIELDS:
+                        if not _clean(parsed.get(field, "")) and _clean(page_ocr_parsed.get(field, "")):
+                            parsed[field] = page_ocr_parsed[field]
+                ocr_raw = page_ocr_raw
+                confidence = page_conf
+                source_type = ("pdf-text+cached-ocr" if cache_key in cached_ocr else "pdf-text+ocr") if raw else ("cached-ocr" if cache_key in cached_ocr else "tesseract-page")
+
+                # A focused pass runs only when the page-level parse still has
+                # structural warnings (missing fields, invalid ID/date, or
+                # conflicting parent fields). It is compared as a whole so a
+                # broken text layer cannot contaminate otherwise clean OCR.
+                best_score, best_warnings = _quality(parsed, confidence, source_type)
+                if best_warnings and tesseract_available:
+                    for psm in (6, 11):
+                        crop_raw, crop_conf = _ocr_crop_text(page, rect, psm=psm)
+                        if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", crop_raw) or ("করা হয়েছে" in crop_raw and not re.search(r"[০-৯0-9]{10,17}", crop_raw)):
+                            skipped += 1
+                            parsed = {}
+                            source_type = "cancelled"
+                            break
+                        crop_parsed = _parse_record(crop_raw, fallback_serial)
+                        candidate_score, candidate_warnings = _quality(crop_parsed, crop_conf, "tesseract-crop")
+                        candidate_key = (len(candidate_warnings), -sum(bool(_clean(crop_parsed.get(f, ""))) for f in FIELDS), -candidate_score)
+                        best_key = (len(best_warnings), -sum(bool(_clean(parsed.get(f, ""))) for f in FIELDS), -best_score)
+                        if candidate_key < best_key:
+                            parsed = dict(crop_parsed)
+                            best_score, best_warnings = candidate_score, candidate_warnings
+                            confidence = crop_conf
+                            source_type = "pdf-text+crop-ocr" if raw else "tesseract-crop"
+                            ocr_raw = (ocr_raw + f"\n[CROP OCR PSM{psm}]\n" + crop_raw).strip()
+                        # PSM 11 is the alternate segmentation pass; run it only
+                        # if PSM 6 left warnings after comparison.
+                        if not best_warnings:
+                            break
+                        # Address often wraps into a second line; only then run
+                        # sparse-text segmentation as a final targeted pass.
+                        if psm == 6 and parsed.get("address") and _valid_date(parsed.get("birth_date", "")) and len(_digits(parsed.get("voter_no", ""))) in {10, 12, 13, 17}:
+                            break
+
+            if source_type == "cancelled":
+                continue
+            if fallback_serial:
+                parsed["serial"] = fallback_serial
+            parsed["house_name"] = _house_from_address(parsed.get("address", "")) or _clean(parsed.get("house_name", ""))
+            score, warnings = _quality(parsed, confidence, source_type)
+            # `verified` now means automated structural checks passed, not human
+            # confirmation and not a guarantee that OCR has no character errors.
+            auto_checked = int(not warnings and score >= 90)
+            raw_bundle = raw
+            if ocr_raw and ocr_raw not in raw_bundle:
+                raw_bundle = (raw_bundle + "\n[OCR]\n" + ocr_raw).strip()
+            if warnings:
+                raw_bundle = (raw_bundle + "\n[AUTO-CHECK]\n" + "; ".join(warnings)).strip()
+            pending.append((
+                crop_id, int(row["import_id"]), parsed["serial"], parsed["name"],
+                parsed["voter_no"], parsed["father"], parsed["mother"], parsed["occupation"],
+                parsed["birth_date"], parsed["address"], parsed["house_name"], raw_bundle,
+                round(score, 1), source_type, auto_checked
+            ))
+            processed += 1
     finally:
         for pdf in documents.values():
             pdf.close()
+
+    inserted = 0
+    if pending:
+        with get_conn() as conn:
+            conn.executemany("""
+                INSERT OR IGNORE INTO house_voters
+                (crop_id, import_id, serial, name, voter_no, father, mother, occupation,
+                 birth_date, address, house_name, raw_text, confidence, source_type, verified)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, pending)
+            inserted = max(0, conn.total_changes)
+
+    # Summarize remaining quality warnings from the persisted batch.
+    with get_conn() as conn:
+        current = conn.execute(
+            f"SELECT COUNT(*), SUM(CASE WHEN verified=1 THEN 1 ELSE 0 END) "
+            f"FROM house_voters WHERE import_id IN ({placeholders})", ids
+        ).fetchone()
+    total = int(current[0] or 0)
+    auto_checked_count = int(current[1] or 0)
     return {
-        "processed": extracted, "inserted": inserted, "already_exists": skipped,
-        "tesseract_available": tesseract_available,
-        "message": ("PDF-এর text layer থেকে তথ্য পড়া হয়েছে।" if not tesseract_available
-                    else "PDF text layer এবং প্রয়োজনীয় ক্ষেত্রে Bengali OCR ব্যবহার করা হয়েছে।")
+        "processed": processed, "inserted": inserted, "already_exists": skipped,
+        "total_records": total, "auto_checked": auto_checked_count,
+        "needs_attention": max(0, total - auto_checked_count),
+        "tesseract_available": tesseract_available or bool(cached_ocr),
+        "cached_ocr_pages": len(cached_ocr),
+        "message": "PDF Text Layer ও Bengali OCR দিয়ে তথ্য সংগ্রহ হয়েছে; বাতিল/মাইগ্রেটেড এন্ট্রি বাদ দেওয়া হয়েছে।",
     }
 
 
@@ -273,12 +562,14 @@ def save_record(params: dict) -> dict:
     values = [_clean(params.get(k, "")) for k in FIELDS]
     if not record_id:
         raise ValueError("ভোটার রেকর্ড আইডি পাওয়া যায়নি")
-    if not values[0] or not values[1] or not values[2] or not values[8]:
-        raise ValueError("ক্রমিক, নাম, ভোটার নম্বর ও বাড়ির নাম পূরণ করুন")
-    voter_digits = re.sub(r"[^0-9]", "", values[2].translate(BN_DIGITS))
-    if len(voter_digits) not in {10, 13, 17}:
-        raise ValueError("ভোটার নম্বর ১০, ১৩ অথবা ১৭ সংখ্যার হতে হবে; মূল PDF দেখে যাচাই করুন")
-    verified = 1 if bool(params.get("verified")) else 0
+    # Older voter IDs in source lists may be 12 digits. Never discard or block
+    # an OCR value solely because its length is outside the common patterns.
+    # The export report will surface the structural warning automatically.
+    values[2] = _digits(values[2]).translate(EN_TO_BN) if _digits(values[2]) else values[2]
+    parsed = dict(zip(FIELDS, values))
+    parsed["house_name"] = parsed["house_name"] or _house_from_address(parsed["address"])
+    score, warnings = _quality(parsed, 100.0, "manual-edit")
+    verified = int(not warnings and score >= 90)
     with get_conn() as conn:
         cur = conn.execute("""
             UPDATE house_voters SET serial=?, name=?, voter_no=?, father=?, mother=?,
@@ -298,12 +589,11 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     records = get_records(import_ids)
     if not records:
         raise ValueError("Word তৈরির জন্য কোনো ভোটার রেকর্ড নেই")
-    unverified = [r for r in records if not int(r["verified"])]
-    if unverified:
-        raise ValueError(f"{len(unverified)} জন ভোটারের তথ্য এখনো যাচাই করা হয়নি। সব রেকর্ড যাচাই করে Verified করুন।")
+    # Export is never blocked by a manual-verification flag. Missing fields are
+    # printed as an explicit placeholder; the generated report states the
+    # machine-check limitations so incomplete OCR is not presented as fact.
+    unverified = [r for r in records if not int(r.get("verified", 0) or 0)]
     missing = [r for r in records if not all(str(r.get(k) or "").strip() for k in FIELDS)]
-    if missing:
-        raise ValueError(f"{len(missing)} জনের তথ্য অসম্পূর্ণ। আগে তথ্য পূরণ করুন।")
 
     # A house name may recur in another ward/union; include the full locality
     # in the grouping key so unrelated households are never merged.
@@ -312,7 +602,7 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         group_key = (
             _clean(record["district"]), _clean(record["upazila"]),
             _clean(record["union_name"]), _clean(record["ward"]),
-            _clean(record["house_name"]),
+            _clean(record["house_name"]) or f"বাড়ির নাম পাওয়া যায়নি (সিরিয়াল {record['serial'] or record['id']})",
         )
         groups[group_key].append(record)
 
@@ -322,12 +612,7 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         if number:
             voter_numbers[number].append(record)
     duplicates = [items for items in voter_numbers.values() if len(items) > 1]
-    if duplicates:
-        sample = "; ".join(
-            f"{items[0]['voter_no']} (সিরিয়াল {', '.join(str(x['serial']) for x in items[:5])})"
-            for items in duplicates[:5]
-        )
-        raise ValueError("একই ভোটার নম্বর একাধিকবার পাওয়া গেছে। Word Export বন্ধ: " + sample)
+    duplicate_count = sum(len(items) - 1 for items in duplicates)
 
     def sort_bengali(value: str):
         # Bengali Unicode collation approximation, deterministic for equal prefixes.
@@ -418,8 +703,10 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         trpr.append(repeat)
         for rec in members:
             cells = table.add_row().cells
-            vals = [rec["serial"], rec["name"], rec["voter_no"], rec["father"],
-                    rec["mother"], rec["occupation"], rec["birth_date"], rec["address"]]
+            vals = [rec.get("serial") or "তথ্য পাওয়া যায়নি", rec.get("name") or "তথ্য পাওয়া যায়নি",
+                    rec.get("voter_no") or "তথ্য পাওয়া যায়নি", rec.get("father") or "তথ্য পাওয়া যায়নি",
+                    rec.get("mother") or "তথ্য পাওয়া যায়নি", rec.get("occupation") or "তথ্য পাওয়া যায়নি",
+                    rec.get("birth_date") or "তথ্য পাওয়া যায়নি", rec.get("address") or "তথ্য পাওয়া যায়নি"]
             for idx, val in enumerate(vals):
                 table.columns[idx].width = widths[idx]
                 cells[idx].width = widths[idx]
@@ -427,6 +714,16 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
                 cell_text(cells[idx], val, False, 7.0, align)
             row_properties = table.rows[-1]._tr.get_or_add_trPr()
             row_properties.append(OxmlElement("w:cantSplit"))
+
+    quality_note = doc.add_paragraph()
+    quality_note.paragraph_format.space_before = Pt(8)
+    quality_note.paragraph_format.keep_together = True
+    set_font(quality_note.add_run(
+        f"স্বয়ংক্রিয় মান-পরীক্ষা: {len(records) - len(unverified)}টি কাঠামোগতভাবে সম্পূর্ণ; "
+        f"{len(unverified)}টি রেকর্ডে সতর্কতা; অসম্পূর্ণ ক্ষেত্র {len(missing)}টি; "
+        f"সম্ভাব্য ডুপ্লিকেট ভোটার নম্বর {duplicate_count}টি। "
+        "OCR-ভিত্তিক নাম/নম্বর শতভাগ নির্ভুলতার নিশ্চয়তা নয়; কোনো তথ্য না পাওয়া গেলে তা অনুমান করে পূরণ করা হয়নি।"
+    ), 7, False)
 
     # Page number footer keeps multi-page voter registers easy to collate after printing.
     for section in doc.sections:
@@ -441,4 +738,6 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     temp = destination + ".tmp.docx"
     doc.save(temp)
     os.replace(temp, destination)
-    return {"output_path": destination, "total_voters": len(records), "total_houses": len(groups)}
+    return {"output_path": destination, "total_voters": len(records), "total_houses": len(groups),
+            "auto_checked": len(records) - len(unverified), "needs_attention": len(unverified),
+            "incomplete_records": len(missing), "duplicate_voter_numbers": duplicate_count}

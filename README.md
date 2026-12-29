@@ -1,9 +1,26 @@
-# VoterSlip Pro 5.9.6 — Fixed-Position Slip Designer
+# VoterSlip Pro 5.10.2 — Automatic Bengali Voter Extraction
 
-Voter PDF import and slip generation desktop application. See RELEASE_NOTES_v5.9.7_BN.md for fixed-box Bengali auto-fit behavior and verification status.
+Desktop application for importing voter-list PDFs, generating voter slips and exporting house-wise A4 Word registers.
 
+## v5.10.2 — Automatic house-wise Word register
+- Extracts voter fields from PDF text layers and Bengali+English Tesseract OCR.
+- Detects legacy embedded-font text corruption and uses OCR instead of saving garbled text.
+- Runs automatic structural checks for voter-number width, date format, required fields, duplicate numbers and conflicting parent fields.
+- Manual verification is not required to export. Unclear fields remain visibly incomplete; the software does not fabricate missing values.
+- Groups records by house name and locality, sorts voters by serial and exports an A4 portrait DOCX.
+- Includes a re-extract option for previously imported PDFs after an OCR/parser update.
+- Uses batched SQLite writes for lower per-voter database overhead.
 
-## v5.10.0 — House-wise Word voter register
-The Workspace now includes **বাড়িভিত্তিক Word তালিকা / House-wise Word List**. Select one or more imported voter PDFs, extract voter fields from each stored voter crop, review and edit the extracted values, and mark each record verified against the original PDF. Export creates an A4 portrait `.docx` grouped by Bengali house-name order and locality.
+## OCR requirement
+For scanned/image-only PDFs or PDFs with broken embedded-font maps, install Tesseract OCR with Bengali (`ben`) and English (`eng`) language data and make `tesseract.exe` available on PATH. Text-layer PDFs with valid Unicode text can be extracted without OCR. OCR is probabilistic: the software can run automatic structural checks, but cannot guarantee every handwritten/printed glyph is character-perfect. It never invents missing voter data.
 
-**Accuracy safeguards:** OCR output is never auto-verified. Export is blocked for unverified or incomplete records and duplicate voter numbers. If a PDF has a broken embedded font map, the engine compares text-layer extraction with page-level Bengali OCR and uses the parse that recognizes more labeled fields. For image-only PDFs, install Tesseract with `ben` and `eng` language data and add it to PATH; without it, records remain pending for manual entry.
+## Setup and build
+```powershell
+.\scripts\setup-windows.ps1
+.\scripts\build-windows.ps1
+```
+
+Run the Python regression tests:
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
