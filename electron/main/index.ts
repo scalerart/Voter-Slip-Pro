@@ -104,7 +104,7 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 740,
-    title: 'VoterSlip Pro v5.10.2 – Automatic Voter Data Edition',
+    title: 'VoterSlip Pro v5.10.5 – Bulk Union PDF Import Edition',
     icon: iconPath,
     backgroundColor: '#060913',
     webPreferences: {

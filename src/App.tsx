@@ -155,13 +155,13 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const extract = async (force = false) => {
     if (!selected.length) return setStatus({ type: 'warn', text: 'প্রথমে অন্তত একটি ভোটার PDF নির্বাচন করুন।' });
     setBusy(true);
-    setStatus({ type: 'ok', text: 'নির্বাচিত PDF থেকে ভোটার তথ্য সংগ্রহ ও বিশ্লেষণ চলছে...' });
+    setStatus({ type: 'ok', text: 'নির্বাচিত PDF বিশ্লেষণ চলছে—প্রতি পৃষ্ঠায় একবার OCR, একই পৃষ্ঠার ফল সব ভোটারে পুনর্ব্যবহার করা হচ্ছে...' });
     try {
       const result = await window.api.rpc('extract_house_voters', { import_ids: selected, force });
       await loadRecords();
       setStatus({
         type: result.tesseract_available ? 'ok' : 'warn',
-        text: `${result.message} প্রক্রিয়াকৃত: ${result.processed}, নতুন: ${result.inserted}, আগে ছিল/বাদ: ${result.already_exists}, অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}.` 
+        text: `${result.message} সময়: ${result.elapsed_sec ?? '—'} সেকেন্ড; পৃষ্ঠা OCR: ${result.page_ocr_runs ?? '—'}; Cache পৃষ্ঠা: ${result.cached_ocr_pages ?? 0}; প্রতি-ভোটার অতিরিক্ত OCR: ০; প্রক্রিয়াকৃত: ${result.processed}, নতুন: ${result.inserted}, আগে ছিল/বাদ: ${result.already_exists}, অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}.` 
       });
     } catch (error: any) {
       setStatus({ type: 'err', text: 'তথ্য সংগ্রহ ব্যর্থ: ' + error.message });
@@ -264,6 +264,7 @@ export default function App() {
 
   // Import form
   const [pdfPath, setPdfPath] = useState('');
+  const [bulkFolderPath, setBulkFolderPath] = useState('');
   const [district, setDistrict] = useState('লক্ষ্মীপুর');
   const [upazila, setUpazila] = useState('রায়পুর');
   const [unionName, setUnionName] = useState('সোনাপুর');
@@ -535,6 +536,25 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleBulkFolderImport = async () => {
+    if (!bulkFolderPath) return setStatus({ type: 'warn', text: 'প্রথমে একটি ইউনিয়নের PDF ফোল্ডার নির্বাচন করুন।' });
+    setBusy(true);
+    setStatus({ type: 'ok', text: 'ফোল্ডারের PDF স্ক্যান হচ্ছে; প্রতিটি ফাইলের প্রথম পাতা থেকে জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড ও লিঙ্গ শনাক্ত করা হচ্ছে...' });
+    try {
+      const result = await window.api.rpc('bulk_import_folder', { folder_path: bulkFolderPath, skip_first_page: skipFirstPage, dpi: 155 });
+      await loadAll();
+      const summary = `ফোল্ডার প্রসেস সম্পন্ন: মোট ${result.found}টি PDF; নতুন ইম্পোর্ট ${result.imported}টি; ডুপ্লিকেট ${result.duplicates}টি; পরিচয় শনাক্ত না হওয়ায় বাদ ${result.skipped}টি; ব্যর্থ ${result.failed}টি; সময় ${result.elapsed_sec} সেকেন্ড।`;
+      setStatus({ type: result.failed || result.skipped ? 'warn' : 'ok', text: summary });
+      if (result.items?.some((item: any) => item.status === 'needs_metadata' || item.status === 'failed')) {
+        const details = result.items.filter((item: any) => item.status === 'needs_metadata' || item.status === 'failed')
+          .map((item: any) => `${item.file_name}: ${item.message || (item.missing || []).join(', ')}`).join('\n');
+        window.alert(summary + '\n\nযেসব ফাইল স্বয়ংক্রিয়ভাবে শ্রেণিবিন্যাস হয়নি:\n' + details);
+      }
+    } catch (error: any) {
+      setStatus({ type: 'err', text: 'ফোল্ডার ইম্পোর্ট ব্যর্থ: ' + error.message });
+    } finally { setBusy(false); }
   };
 
   const handleImport = async () => {
@@ -1060,6 +1080,11 @@ export default function App() {
                   <div className="text-xs text-slate-400 truncate">{storageRoot || tr('ডিফল্ট সংরক্ষণ স্থান', 'Default storage location')}</div>
                 </div>
                 <button onClick={async () => { const folder = await window.api.pickFolder(); if (!folder) return; try { const saved = await window.api.rpc('set_storage_root', { storage_root: folder }); setStorageRoot(saved.storage_root); setStatus({ type: 'ok', text: tr('নতুন সংরক্ষণ ড্রাইভ সেট হয়েছে। পরবর্তী ইমপোর্ট এখানে সেভ হবে।', 'Storage drive saved. Future imports will be stored here.') }); } catch (e: any) { setStatus({ type: 'err', text: e.message }); } }} className="rounded-lg bg-sky-700 hover:bg-sky-600 px-3 py-2 text-xs font-semibold text-white">{tr('ড্রাইভ নির্বাচন', 'Choose drive')}</button>
+              </div>
+              <div className="sm:col-span-2 xl:col-span-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-teal-500/5 p-4 space-y-3">
+                <div className="flex items-center gap-2"><FolderOpen className="text-emerald-300" size={20}/><div><h3 className="font-semibold text-emerald-100">একসাথে সম্পূর্ণ ইউনিয়নের ভোটার PDF ফোল্ডার Import</h3><p className="text-xs text-slate-400 mt-1">প্রতিটি PDF-এর প্রথম পাতা থেকে জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড ও লিঙ্গ শনাক্ত করে আলাদা সংরক্ষণ হবে।</p></div></div>
+                <div className="flex flex-col sm:flex-row gap-2"><input value={bulkFolderPath} readOnly placeholder="ইউনিয়নের PDF ফোল্ডার নির্বাচন করুন..." className="min-w-0 flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs text-slate-300"/><button disabled={busy} onClick={async()=>{const p=await window.api.pickFolder();if(p)setBulkFolderPath(p);}} className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2.5 text-sm">ফোল্ডার নির্বাচন</button><button disabled={busy || !bulkFolderPath} onClick={handleBulkFolderImport} className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40">{busy?'প্রসেস হচ্ছে...':'সব PDF একসাথে Import'}</button></div>
+                <p className="text-[11px] text-amber-200/80">নিরাপত্তা: জেলা/উপজেলা/ইউনিয়ন/ওয়ার্ড/লিঙ্গ প্রথম পাতা থেকে স্পষ্টভাবে শনাক্ত না হলে ফাইলটি ভুল জায়গায় সেভ না করে বাদ দেওয়া হবে। একই SHA-256 ফাইল দ্বিতীয়বার Import হবে না।</p>
               </div>
               <div className="flex gap-2">
                 <input value={pdfPath} readOnly placeholder="PDF ফাইল..." className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm text-slate-400 truncate" />

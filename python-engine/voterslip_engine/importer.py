@@ -495,10 +495,16 @@ def import_voter_pdf(
         return cleaned[:80] or "অজানা"
 
     storage_root = Path(get_setting("storage_root", str(Path(APP_DIR) / "data"))).expanduser()
+    gender_bn = "পুরুষ" if gender == "male" else "মহিলা"
+    ward_segment = "ওয়ার্ড-" + safe_segment(ward)
     record_dir = (storage_root / safe_segment(district) / safe_segment(upazila) /
-                  safe_segment(union_name) / ("ওয়ার্ড-" + safe_segment(ward)) /
+                  safe_segment(union_name) / ward_segment /
                   (safe_segment(polling_center) if polling_center else "কেন্দ্র-অনির্ধারিত") /
-                  ("পুরুষ" if gender == "male" else "মহিলা") / file_hash[:16])
+                  gender_bn / file_hash[:16])
+    # Give the archived PDF a predictable Bengali geographic name; keep the
+    # source file's bytes unchanged and use its SHA-256 as the unique folder key.
+    archive_filename = "_".join((safe_segment(district), safe_segment(upazila),
+        safe_segment(union_name), ward_segment, gender_bn)) + ".pdf"
     record_dir.mkdir(parents=True, exist_ok=False)
     crop_batch: list[tuple[int, int, str, str, str]] = []
     total_crops = 0
@@ -524,14 +530,14 @@ def import_voter_pdf(
 
         # Reserve the unique file hash first. The DB transaction prevents a half-import.
         with get_conn() as conn:
-            archived_source = record_dir / "original.pdf"
+            archived_source = record_dir / archive_filename
             if not archived_source.is_file():
                 shutil.copy2(source, archived_source)
             cur = conn.execute(
                 "INSERT INTO imports (file_hash, file_name, district, upazila, union_name, ward, "
                 "polling_center, voter_area, gender, total_pages, total_crops, source_path) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
-                (file_hash, source.name, district, upazila, union_name, ward, polling_center,
+                (file_hash, archive_filename, district, upazila, union_name, ward, polling_center,
                  voter_area, gender, total_pages, str(archived_source))
             )
             import_id = cur.lastrowid

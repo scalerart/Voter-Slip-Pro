@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -341,6 +342,7 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
     Text-layer extraction is preferred. OCR supplements incomplete text-layer
     records. Database writes are batched to avoid opening a connection per voter.
     """
+    started_at = time.perf_counter()
     ids = sorted({int(v) for v in import_ids if int(v) > 0})
     if not ids:
         raise ValueError("কমপক্ষে একটি ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন")
@@ -373,6 +375,7 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
 
     processed = skipped = 0
     pending = []
+    page_ocr_runs = 0
     tesseract_available = bool(shutil.which("tesseract"))
     documents: dict[str, fitz.Document] = {}
     ocr_pages: dict[tuple[str, int], tuple[list[dict], float]] = {}
@@ -428,6 +431,7 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
                         ocr_pages[key] = (cached_ocr[cache_key], 0.0)
                     elif tesseract_available:
                         ocr_pages[key] = _ocr_page_words(page)
+                        page_ocr_runs += 1
                     else:
                         ocr_pages[key] = ([], 0.0)
                 page_ocr_raw, page_conf = _ocr_words_in_rect(ocr_pages[key][0], rect)
@@ -445,37 +449,14 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
                 confidence = page_conf
                 source_type = ("pdf-text+cached-ocr" if cache_key in cached_ocr else "pdf-text+ocr") if raw else ("cached-ocr" if cache_key in cached_ocr else "tesseract-page")
 
-                # A focused pass runs only when the page-level parse still has
-                # structural warnings (missing fields, invalid ID/date, or
-                # conflicting parent fields). It is compared as a whole so a
-                # broken text layer cannot contaminate otherwise clean OCR.
+                # Performance policy: OCR the page once and reuse its cached word
+                # boxes for every voter cell. Running Tesseract again on each
+                # incomplete crop caused 2-3 process launches per voter and made
+                # large lists appear frozen for many minutes. Incomplete fields
+                # are retained with explicit warnings; focused crop OCR is kept
+                # as a separate future/on-demand recovery operation, never an
+                # automatic per-record pass during bulk extraction.
                 best_score, best_warnings = _quality(parsed, confidence, source_type)
-                if best_warnings and tesseract_available:
-                    for psm in (6, 11):
-                        crop_raw, crop_conf = _ocr_crop_text(page, rect, psm=psm)
-                        if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", crop_raw) or ("করা হয়েছে" in crop_raw and not re.search(r"[০-৯0-9]{10,17}", crop_raw)):
-                            skipped += 1
-                            parsed = {}
-                            source_type = "cancelled"
-                            break
-                        crop_parsed = _parse_record(crop_raw, fallback_serial)
-                        candidate_score, candidate_warnings = _quality(crop_parsed, crop_conf, "tesseract-crop")
-                        candidate_key = (len(candidate_warnings), -sum(bool(_clean(crop_parsed.get(f, ""))) for f in FIELDS), -candidate_score)
-                        best_key = (len(best_warnings), -sum(bool(_clean(parsed.get(f, ""))) for f in FIELDS), -best_score)
-                        if candidate_key < best_key:
-                            parsed = dict(crop_parsed)
-                            best_score, best_warnings = candidate_score, candidate_warnings
-                            confidence = crop_conf
-                            source_type = "pdf-text+crop-ocr" if raw else "tesseract-crop"
-                            ocr_raw = (ocr_raw + f"\n[CROP OCR PSM{psm}]\n" + crop_raw).strip()
-                        # PSM 11 is the alternate segmentation pass; run it only
-                        # if PSM 6 left warnings after comparison.
-                        if not best_warnings:
-                            break
-                        # Address often wraps into a second line; only then run
-                        # sparse-text segmentation as a final targeted pass.
-                        if psm == 6 and parsed.get("address") and _valid_date(parsed.get("birth_date", "")) and len(_digits(parsed.get("voter_no", ""))) in {10, 12, 13, 17}:
-                            break
 
             if source_type == "cancelled":
                 continue
@@ -527,7 +508,10 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
         "needs_attention": max(0, total - auto_checked_count),
         "tesseract_available": tesseract_available or bool(cached_ocr),
         "cached_ocr_pages": len(cached_ocr),
-        "message": "PDF Text Layer ও Bengali OCR দিয়ে তথ্য সংগ্রহ হয়েছে; বাতিল/মাইগ্রেটেড এন্ট্রি বাদ দেওয়া হয়েছে।",
+        "page_ocr_runs": page_ocr_runs,
+        "crop_ocr_runs": 0,
+        "elapsed_sec": round(time.perf_counter() - started_at, 2),
+        "message": "প্রতি পৃষ্ঠায় সর্বোচ্চ একবার OCR চালিয়ে তথ্য সংগ্রহ হয়েছে; একই পৃষ্ঠার সব ভোটারে OCR ফল পুনর্ব্যবহার করা হয়েছে।",
     }
 
 

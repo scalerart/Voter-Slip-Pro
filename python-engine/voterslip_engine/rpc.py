@@ -13,12 +13,18 @@ from .db import (
 from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples, preview_voter_crop
 from .generate import generate_slips_pdf, generate_batch_pdfs
 from .house_word import extract_records as extract_house_records, get_records as get_house_records, save_record as save_house_record, export_house_word
+from .bulk_import import bulk_import_folder
 
 init_db()
 
 def handle_request(method: str, params: dict):
     if method == "ping":
         return {"ok": True}
+
+    if method == "bulk_import_folder":
+        return bulk_import_folder(params.get("folder_path", ""),
+            skip_first_page=bool(params.get("skip_first_page", True)),
+            dpi=int(params.get("dpi", 155)))
 
     if method == "extract_house_voters":
         return extract_house_records(params.get("import_ids", []), force=bool(params.get("force", False)))

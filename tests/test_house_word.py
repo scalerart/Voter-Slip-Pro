@@ -142,6 +142,51 @@ class HouseWordTests(unittest.TestCase):
             self.assertEqual(result["total_voters"], 1)
             self.assertEqual(result["needs_attention"], 1)
 
+
+    def test_bulk_extraction_ocr_runs_once_per_page_not_once_per_voter(self):
+        import fitz
+        from unittest.mock import Mock
+        from voterslip_engine import db
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = os.path.join(directory, "bulk-ocr.sqlite")
+            source_path = os.path.join(directory, "source.pdf")
+            Path(source_path).write_bytes(b"test-pdf-placeholder")
+            with patch.object(db, "APP_DIR", directory), \
+                 patch.object(db, "DB_PATH", db_path), \
+                 patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
+                db.init_db()
+                with db.get_conn() as conn:
+                    cur = conn.execute("""INSERT INTO imports
+                        (file_hash,file_name,district,upazila,union_name,ward,voter_area,gender,total_pages,source_path)
+                        VALUES ('hash','source.pdf','জেলা','উপজেলা','ইউনিয়ন','১','এলাকা','male',1,?)""", (source_path,))
+                    import_id = cur.lastrowid
+                    for crop_id in (1, 2):
+                        conn.execute("""INSERT INTO voter_crops
+                            (id,import_id,page_num,slot_index,image_path,original_serial,crop_geometry)
+                            VALUES (?,?,1,?,?,?,?)""",
+                            (crop_id, import_id, crop_id, '', str(crop_id).zfill(4), '{"x":0,"y":0,"w":1,"h":1}'))
+
+                class FakePage:
+                    rect = fitz.Rect(0, 0, 600, 800)
+                    def get_text(self, *args, **kwargs):
+                        return "নাম: পরীক্ষামূলক"
+                class FakeDocument:
+                    def __len__(self): return 1
+                    def __getitem__(self, index): return FakePage()
+                    def close(self): pass
+
+                page_ocr = Mock(return_value=([], 55.0))
+                with patch.object(house_word.fitz, "open", return_value=FakeDocument()), \
+                     patch.object(house_word.shutil, "which", return_value="tesseract"), \
+                     patch.object(house_word, "_ocr_page_words", page_ocr), \
+                     patch.object(house_word, "_ocr_words_in_rect", return_value=("নাম: পরীক্ষামূলক", 55.0)), \
+                     patch.object(house_word, "_ocr_crop_text", side_effect=AssertionError("per-voter crop OCR must not run")):
+                    result = house_word.extract_records([import_id])
+                self.assertEqual(page_ocr.call_count, 1)
+                self.assertEqual(result["page_ocr_runs"], 1)
+                self.assertEqual(result["crop_ocr_runs"], 0)
+                self.assertEqual(result["processed"], 2)
+
     def test_export_all_869_unverified_records_without_manual_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "bulk.sqlite")
