@@ -29,3 +29,40 @@ class BulkImportMetadataTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ECFirstPageOCRRegressionTests(unittest.TestCase):
+    def test_ec_cover_page_union_ward_gender_from_ocr_layout_a(self):
+        from voterslip_engine.bulk_import import parse_first_page_metadata
+        text = '''ভোটার তালিকা - (পুরুষ)
+জেলা: লক্ষ্মীপুর
+উপজেলা/থানা রায়পুর সিটি কর্পোরেশন/ পৌরসভা
+ইউনিয়ন/ পৌর ওয়ার্ড সোনাপুর
+ক্যান্টনমেন্ট বোর্ড ওয়ার্ড নম্বর (ইউনিয়ন পরিষদের জন্য) ৭
+ভোটার এলাকা চর বগা সর্বমোট ভোটার সংখ্যা ৩৬৭০'''
+        got = parse_first_page_metadata(text)
+        self.assertEqual(got.get('district'), 'লক্ষ্মীপুর')
+        self.assertEqual(got.get('upazila'), 'রায়পুর')
+        self.assertEqual(got.get('union_name'), 'সোনাপুর')
+        self.assertEqual(got.get('ward'), '7')
+        self.assertEqual(got.get('gender'), 'male')
+
+    def test_ec_cover_page_municipal_ward_layout_b(self):
+        from voterslip_engine.bulk_import import parse_first_page_metadata
+        text = '''ভোটার তালিকা - (পুরুষ)
+জেলা: লক্ষ্মীপুর
+উপজেলা/থানা
+সিটি কর্পোরেশন/ পৌরসভা
+রায়পুর
+রায়পুর পৌরসভা
+ইউনিয়ন/ পৌর ওয়ার্ড চরপাতা
+ক্যান্টনমেন্ট বোর্ড
+ওয়ার্ড নম্বর (ইউনিয়ন পরিষদের জন্য)
+১
+ভোটার এলাকা
+চরপাতা (১ নং ওয়ার্ড)'''
+        got = parse_first_page_metadata(text)
+        self.assertEqual(got.get('district'), 'লক্ষ্মীপুর')
+        self.assertEqual(got.get('union_name'), 'চরপাতা')
+        self.assertEqual(got.get('ward'), '1')
+        self.assertEqual(got.get('gender'), 'male')
+

@@ -496,7 +496,8 @@ def import_voter_pdf(
 
     storage_root = Path(get_setting("storage_root", str(Path(APP_DIR) / "data"))).expanduser()
     gender_bn = "পুরুষ" if gender == "male" else "মহিলা"
-    ward_segment = "ওয়ার্ড-" + safe_segment(ward)
+    ward_bn_digits = str(ward).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+    ward_segment = "ওয়ার্ড-" + safe_segment(ward_bn_digits)
     record_dir = (storage_root / safe_segment(district) / safe_segment(upazila) /
                   safe_segment(union_name) / ward_segment /
                   (safe_segment(polling_center) if polling_center else "কেন্দ্র-অনির্ধারিত") /

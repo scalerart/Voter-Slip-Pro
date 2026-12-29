@@ -1,3 +1,10 @@
+## v5.10.6 — First-page metadata classification fix
+- Fixes bulk-folder import for Election Commission cover pages whose embedded Bengali text layer is garbled.
+- Uses first-page OCR fallback when labelled metadata is incomplete, even if a text layer exists.
+- Combines Tesseract PSM 6 and PSM 11 results to read district, upazila, union/municipal ward, ward number and gender.
+- Keeps source filenames irrelevant; archived PDF names are generated from first-page geography and gender metadata.
+- Adds regression tests for union and municipal ward cover-page layouts. Python tests: 75/75 passed.
+
 ## v5.10.2 — Automatic voter extraction and house-wise Word export
 - Fixed 12-digit legacy voter-number rejection; common 10, 12, 13 and 17 digit forms are structurally recognized.
 - Detects legacy embedded-font mojibake and avoids treating corrupted PDF text as real voter data.

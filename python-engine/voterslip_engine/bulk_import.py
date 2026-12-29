@@ -20,55 +20,159 @@ def _clean(value: str) -> str:
     value = re.sub(r'\s+', ' ', str(value or '')).strip(' :-：।,;')
     return value[:160]
 
-def parse_first_page_metadata(text: str) -> dict:
-    """Parse explicit first-page labels. Never infer geography from filename."""
-    text = str(text or '').replace('\x00', '').translate(_BN_DIGITS)
-    text = text.replace('ঃ', ':').replace('：', ':')
-    labels = '|'.join(f'(?P<{key}>{pattern})' for key, pattern in _LABELS.items())
-    # Capture each labelled value up to the next known label or line break.
-    found = {}
-    for key, pattern in _LABELS.items():
-        m = re.search(rf'(?i)(?:^|[\s|,;])(?:{pattern})\s*[:：-]?\s*([^\r\n|;]+)', text)
-        if m:
-            value = _clean(m.group(1))
-            # Remove any subsequent field label captured on the same line.
-            for other in _LABELS.values():
-                value = re.split(rf'(?i)\s+(?:{other})\s*[:：-]', value)[0]
+def _first_match(patterns: tuple[str, ...], text: str) -> str:
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE | re.MULTILINE)
+        if match:
+            value = _clean(match.group(1))
             if value:
-                found[key] = _clean(value)
-    low = text.lower()
-    if re.search(r'মহিলা\s*(?:ভোটার|তালিকা)?|নারী\s*ভোটার|female', low):
+                return value
+    return ''
+
+def _label_value(text: str, label_pattern: str, stop_pattern: str = '') -> str:
+    """Read a labelled value on the same or immediately following OCR line."""
+    match = re.search(rf'(?i)(?<!\S)(?:{label_pattern})\s*[:：.।\-]?\s*([^\r\n]*)', text)
+    if not match:
+        return ''
+    value = _clean(match.group(1))
+    if stop_pattern and value:
+        value = re.split(stop_pattern, value, maxsplit=1, flags=re.IGNORECASE)[0]
+    if value:
+        return _clean(value)
+    tail = text[match.end():]
+    for line in tail.splitlines():
+        candidate = _clean(line)
+        if not candidate:
+            continue
+        if re.match(r'(?i)^(?:সিটি|পৌরসভা|ক্যান্টনমেন্ট|ওয়ার্ড|ওয়ার্ড|ভোটার|সর্বমোট|মোট)\b', candidate):
+            return ''
+        return candidate
+    return ''
+
+def parse_first_page_metadata(text: str) -> dict:
+    """Parse Bangladesh EC cover pages; ignore filenames and use page-one labels."""
+    text = str(text or '').replace('\x00', '').translate(_BN_DIGITS)
+    text = text.replace('ঃ', ':').replace('：', ':').replace('\u200c', '').replace('\u200d', '')
+    normalized = re.sub(r'[ \t]+', ' ', text)
+    found: dict[str, str] = {}
+
+    district = _label_value(normalized, r'জেলা|district', r'\s+(?:উপজেলা|থানা)')
+    if district:
+        found['district'] = district
+
+    upazila = _label_value(normalized, r'উপজেলা\s*/\s*থানা|উপজেলা|থানা|upazila',
+        r'\s+(?:সিটি|পৌরসভা|city\s+corporation|ইউনিয়ন|ইউনিয়ন|ওয়ার্ড|ওয়ার্ড)')
+    if upazila:
+        found['upazila'] = upazila
+
+    union_name = _label_value(normalized,
+        r'(?:ইউনিয়ন|ইউনিয়ন)\s*/\s*(?:পৌর\s*)?(?:ওয়ার্ড|ওয়ার্ড)(?:\s*/\s*ক্যান্টনমেন্ট\s*বোর্ড)?|(?:ইউনিয়ন|ইউনিয়ন)',
+        r'\s+(?:ক্যান্টনমেন্ট\s*বোর্ড|ওয়ার্ড\s*(?:নম্বর|নং)|ওয়ার্ড\s*(?:নম্বর|নং))')
+    if union_name:
+        found['union_name'] = union_name
+
+    # EC ward labels sometimes wrap their explanatory text and the digit onto
+    # separate lines. Capture the first one/two digit value after that label.
+    ward_match = re.search(
+        r'(?:ওয়ার্ড|ওয়ার্ড)\s*(?:নম্বর|নং)\s*(?:\([^\r\n)]*\)\s*)?[:：.\-]?\s*([০-৯0-9]{1,2})',
+        normalized, flags=re.IGNORECASE)
+    if not ward_match:
+        ward_match = re.search(r'(?im)^\s*ওয়ার্ড\s*(?:নম্বর|নং)?\s*\r?\n+\s*([০-৯0-9]{1,2})', normalized)
+    if ward_match:
+        found['ward'] = ward_match.group(1).translate(_BN_DIGITS)
+
+    low = normalized.lower()
+    if re.search(r'মহিলা|নারী\s*ভোটার|female', low):
         found['gender'] = 'female'
-    elif re.search(r'পুরুষ\s*(?:ভোটার|তালিকা)?|male\s*voter', low):
+    elif re.search(r'পুরুষ|male\s*voter', low):
         found['gender'] = 'male'
-    # A ward number may appear as a bare labelled numeral; normalize Bengali digits.
-    if 'ward' in found:
-        wm = re.search(r'\d{1,2}', found['ward'])
-        found['ward'] = wm.group(0) if wm else found['ward']
-    return found
+
+    area = _label_value(normalized, r'ভোটার\s*এলাকা|voter\s*area',
+        r'\s+(?:সর্বমোট|ভোটার\s*এলাকার\s*নম্বর|মোট\s*পুরুষ)')
+    if area:
+        found['voter_area'] = area
+    center = _label_value(normalized,
+        r'ভোট\s*কেন্দ্র|ভোটকেন্দ্র|কেন্দ্রের\s*নাম|polling\s*cent(?:er|re)')
+    if center:
+        found['polling_center'] = center
+    return {key: val for key, val in found.items() if val}
+
+def _ocr_first_page(doc: fitz.Document, page_index: int = 0) -> tuple[str, str]:
+    """Run two light cover-page OCR layouts and merge their labelled fields.
+
+    PSM 6 usually reads the EC table rows (upazila/ward) better; PSM 11
+    usually separates the district heading and union value more cleanly.
+    """
+    binary = shutil.which('tesseract')
+    if not binary:
+        return '', 'ocr-unavailable'
+    with tempfile.TemporaryDirectory(prefix='voterslip-firstpage-') as tmp:
+        image = Path(tmp) / 'first-page.png'
+        doc[page_index].get_pixmap(matrix=fitz.Matrix(220 / 72, 220 / 72), alpha=False).save(str(image))
+        parsed_results: dict[str, dict] = {}
+        for psm in ('6', '11'):
+            try:
+                run = subprocess.run(
+                    [binary, str(image), 'stdout', '-l', 'ben+eng', '--psm', psm],
+                    capture_output=True, text=True, timeout=60, check=False,
+                    encoding='utf-8', errors='replace')
+            except (subprocess.TimeoutExpired, OSError):
+                continue
+            if run.returncode == 0 and run.stdout:
+                parsed_results[psm] = parse_first_page_metadata(run.stdout)
+        if not parsed_results:
+            return '', 'ocr-failed'
+
+        p6, p11 = parsed_results.get('6', {}), parsed_results.get('11', {})
+        # Prefer the source that most reliably reads each field in EC cover pages.
+        merged = {
+            'district': p11.get('district') or p6.get('district'),
+            'upazila': p6.get('upazila') or p11.get('upazila'),
+            'union_name': p11.get('union_name') or p6.get('union_name'),
+            'ward': p6.get('ward') or p11.get('ward'),
+            'gender': p11.get('gender') or p6.get('gender'),
+            'voter_area': p11.get('voter_area') or p6.get('voter_area'),
+            'polling_center': p11.get('polling_center') or p6.get('polling_center'),
+        }
+        # Reject obvious OCR bleed from adjacent cover-page columns.
+        for key in ('district', 'upazila', 'union_name'):
+            value = merged.get(key) or ''
+            if key == 'upazila' and re.search(r'সিটি|পৌরসভা|কর্পোরেশন|/', value):
+                alternative = p6.get(key) if key != 'upazila' else p6.get('upazila')
+                if alternative and not re.search(r'সিটি|পৌরসভা|কর্পোরেশন|/', alternative):
+                    merged[key] = alternative
+                else:
+                    merged[key] = ''
+            if key == 'union_name' and re.search(r'পৌর\s*eas|ক্যান্টনমেন্ট|ওয়ার্ড\s*নম্বর', value, re.I):
+                alternative = p6.get(key)
+                if alternative and not re.search(r'পৌর\s*eas|ক্যান্টনমেন্ট|ওয়ার্ড\s*নম্বর', alternative, re.I):
+                    merged[key] = alternative
+                else:
+                    merged[key] = ''
+        labels = {'district':'জেলা', 'upazila':'উপজেলা', 'union_name':'ইউনিয়ন',
+                  'ward':'ওয়ার্ড নং', 'voter_area':'ভোটার এলাকা',
+                  'polling_center':'ভোট কেন্দ্র'}
+        lines = [f'{labels[key]}: {value}' for key, value in merged.items() if value and key in labels]
+        if merged.get('gender'):
+            lines.insert(0, 'ভোটার তালিকা - (' + ('পুরুষ' if merged['gender'] == 'male' else 'মহিলা') + ')')
+        method = 'tesseract-psm6+11' if len(parsed_results) == 2 else f'tesseract-psm{next(iter(parsed_results))}'
+        return '\n'.join(lines), method
 
 def _read_first_page_text(pdf_path: Path) -> tuple[str, str]:
     with fitz.open(pdf_path) as doc:
         if not doc.page_count:
             return '', 'empty'
         text = doc[0].get_text('text') or ''
-        if len(re.sub(r'\s', '', text)) >= 24:
+        required = ('district', 'upazila', 'union_name', 'ward', 'gender')
+        parsed = parse_first_page_metadata(text)
+        if all(parsed.get(key) for key in required):
             return text, 'text-layer'
-        # OCR only the first page for classification. Use bundled/system Tesseract if present.
-        pix = doc[0].get_pixmap(matrix=fitz.Matrix(2.2, 2.2), alpha=False)
-        with tempfile.TemporaryDirectory(prefix='voterslip-firstpage-') as tmp:
-            image = Path(tmp) / 'first-page.png'
-            pix.save(str(image))
-            binary = shutil.which('tesseract')
-            if not binary:
-                return text, 'ocr-unavailable'
-            try:
-                run = subprocess.run([binary, str(image), 'stdout', '-l', 'ben+eng', '--psm', '6'],
-                    capture_output=True, text=True, timeout=45, check=False,
-                    encoding='utf-8', errors='replace')
-                return (run.stdout or text), ('tesseract' if run.returncode == 0 else 'ocr-failed')
-            except (subprocess.TimeoutExpired, OSError):
-                return text, 'ocr-failed'
+        ocr_text, method = _ocr_first_page(doc)
+        if ocr_text:
+            ocr_parsed = parse_first_page_metadata(ocr_text)
+            if sum(bool(ocr_parsed.get(key)) for key in required) >= sum(bool(parsed.get(key)) for key in required):
+                return ocr_text, method
+        return text, method if method != 'ocr-failed' else 'text-layer-incomplete'
 
 def bulk_import_folder(folder_path: str, skip_first_page: bool = True, dpi: int = 155) -> dict:
     root = Path(folder_path).expanduser().resolve()
