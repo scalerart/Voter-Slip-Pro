@@ -32,6 +32,25 @@ class HouseWordTests(unittest.TestCase):
 
 
 
+
+    def test_house_number_only_voters_are_groupable(self):
+        self.assertTrue(house_word._is_house_number_address("বাড়ি নং ১২"))
+        self.assertTrue(house_word._is_house_number_address("হোল্ডিং নম্বর-০৫"))
+        self.assertFalse(house_word._is_house_number_address("রহিম উদ্দিন বেপারীর বাড়ী"))
+        row = house_word._parse_record(
+            "০০০১. নাম: আব্দুল করিম\\nভোটার নং: ৫১০৪০৬২৯৯৮৩৪\\n"
+            "পিতা: পিতা\\nমাতা: মাতা\\nপেশা: কৃষক, জন্ম তারিখ: ১২/০৪/১৯৭২\\n"
+            "ঠিকানা: বাড়ি নং ১২, চরবগা, রায়পুর", "০০০১")
+        self.assertEqual(row["house_name"], "")
+        _, warnings = house_word._quality(row, 95, "ocr")
+        self.assertNotIn("বাড়ির নাম নির্ধারণ করা যায়নি", warnings)
+
+    def test_page_ocr_uses_psm6_for_three_column_lists(self):
+        import inspect
+        source = inspect.getsource(house_word._ocr_page_words)
+        self.assertIn('"6"', source)
+        self.assertNotIn('"3", "tsv"', source)
+
     def test_export_reports_duplicate_voter_numbers_without_blocking(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "duplicates.sqlite")

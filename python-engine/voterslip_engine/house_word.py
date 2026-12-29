@@ -24,7 +24,7 @@ from .db import get_conn
 FIELDS = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
 LABELS = {
     "name": r"(?:নাম|নামঃ)\s*[:：]?\s*",
-    "voter_no": r"(?:(?:ভোটার\s*)?নং|ভোটার\s*নম্বর|ভোটার\s*আইডি)\s*[:：]?\s*",
+    "voter_no": r"(?:ভোটার\s*(?:নং|নম্বর|আইডি))\s*[:：]?\s*",
     "father": r"(?:পিতা|পিতার\s*নাম)\s*[:：]?\s*",
     "mother": r"(?:মাতা|মাতার\s*নাম)\s*[:：]?\s*",
     "occupation": r"(?:পেশা)\s*[:：]?\s*",
@@ -47,12 +47,30 @@ def _looks_corrupt_pdf_text(value: str) -> bool:
     return any(char in text for char in ("Ï", "Ú", "Ð", "Ø", "Þ", "Ý"))
 
 
+_HOUSE_NUMBER_ONLY = re.compile(
+    r"^(?:(?:বাড়ি|বাড়ি|বাড়ী|বাড়ী|ঘর|হোল্ডিং|হাউস)\s*"
+    r"(?:(?:নং|নম্বর|নাম্বার)\s*)?[-:#：]?\s*"
+    r"[০-৯0-9A-Za-z/-]+)$",
+    re.IGNORECASE,
+)
+
+def _is_house_number_address(address: str) -> bool:
+    """True when the first address segment is a numbered house, not a named bari."""
+    address = _clean(address)
+    if not address:
+        return False
+    first = re.split(r"[,،;；|]", address, maxsplit=1)[0].strip()
+    return bool(_HOUSE_NUMBER_ONLY.fullmatch(re.sub(r"\s+", " ", first)))
+
 def _house_from_address(address: str) -> str:
     address = _clean(address)
     if not address:
         return ""
-    # Address formats commonly begin with the bari/house name, followed by village/upazila/district.
     first = re.split(r"[,،;；|]", address, maxsplit=1)[0].strip()
+    # Keep numbered-house identifiers in the address column; do not treat
+    # "বাড়ি নং ১২" as a named household.
+    if _is_house_number_address(address):
+        return ""
     return first or address
 
 
@@ -198,7 +216,12 @@ def _parse_record(raw_text: str, fallback_serial: str = "") -> dict:
 
 
 def _ocr_page_words(page: fitz.Page) -> tuple[list[dict], float]:
-    """OCR a complete page once; crop-specific text is assembled from word boxes."""
+    """OCR a complete three-column voter page once with PSM 6.
+
+    PSM 3 mis-assigned some mother/address rows across the three voter columns
+    in the supplied Election Commission PDFs. PSM 6 preserves cell word boxes
+    more reliably for this page layout.
+    """
     binary = shutil.which("tesseract")
     if not binary:
         return [], 0.0
@@ -206,7 +229,7 @@ def _ocr_page_words(page: fitz.Page) -> tuple[list[dict], float]:
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
     png = pix.tobytes("png")
     proc = subprocess.run(
-        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", "3", "tsv"],
+        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", "6", "tsv"],
         input=png, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
     )
     if proc.returncode != 0:
@@ -313,7 +336,7 @@ def _quality(parsed: dict, confidence: float, source_type: str) -> tuple[int, li
             warnings.append(f"{label} পাওয়া যায়নি")
     if parsed.get("birth_date") and not _valid_date(parsed["birth_date"]):
         warnings.append("জন্ম তারিখের বিন্যাস যাচাইযোগ্য নয়")
-    if not parsed.get("house_name"):
+    if not parsed.get("house_name") and not _is_house_number_address(parsed.get("address", "")):
         warnings.append("বাড়ির নাম নির্ধারণ করা যায়নি")
     if parsed.get("father") and parsed.get("mother") and _clean(parsed["father"]) == _clean(parsed["mother"]):
         warnings.append("পিতা ও মাতার তথ্য একই এসেছে")
@@ -577,7 +600,11 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     # printed as an explicit placeholder; the generated report states the
     # machine-check limitations so incomplete OCR is not presented as fact.
     unverified = [r for r in records if not int(r.get("verified", 0) or 0)]
-    missing = [r for r in records if not all(str(r.get(k) or "").strip() for k in FIELDS)]
+    missing = [
+        r for r in records
+        if not all(str(r.get(k) or "").strip() for k in FIELDS
+                   if k != "house_name" or not _is_house_number_address(r.get("address", "")))
+    ]
 
     # A house name may recur in another ward/union; include the full locality
     # in the grouping key so unrelated households are never merged.
@@ -586,7 +613,11 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         group_key = (
             _clean(record["district"]), _clean(record["upazila"]),
             _clean(record["union_name"]), _clean(record["ward"]),
-            _clean(record["house_name"]) or f"বাড়ির নাম পাওয়া যায়নি (সিরিয়াল {record['serial'] or record['id']})",
+            _clean(record["house_name"]) or (
+                "বাড়ি নম্বরযুক্ত ভোটার (বাড়ির নাম নেই)"
+                if _is_house_number_address(record.get("address", ""))
+                else "বাড়ির নাম/নম্বর উল্লেখ নেই"
+            ),
         )
         groups[group_key].append(record)
 
