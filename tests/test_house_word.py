@@ -1,0 +1,161 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python-engine"))
+from voterslip_engine import house_word
+
+
+class HouseWordTests(unittest.TestCase):
+    SAMPLE = """০০০১. নাম: মোঃ শাহ আলম
+ভোটার নং: ৫১০৪০৬২৯৯৮৩৪
+পিতা: মোঃ সুজা মিয়া
+মাতা: শুকুরের নেছা
+পেশা: কৃষক, জন্ম তারিখ: ১২/০৪/১৯৭২
+ঠিকানা: রহিম উদ্দিন বেপারীর বাড়ী, চরবগা, রায়পুর, লক্ষ্মীপুর"""
+
+    def test_parse_bengali_voter_fields_and_house_name(self):
+        row = house_word._parse_record(self.SAMPLE, "০০০১")
+        self.assertEqual(row["serial"], "০০০১")
+        self.assertEqual(row["name"], "মোঃ শাহ আলম")
+        self.assertEqual(row["voter_no"], "৫১০৪০৬২৯৯৮৩৪")
+        self.assertEqual(row["father"], "মোঃ সুজা মিয়া")
+        self.assertEqual(row["mother"], "শুকুরের নেছা")
+        self.assertEqual(row["occupation"], "কৃষক")
+        self.assertEqual(row["birth_date"], "১২/০৪/১৯৭২")
+        self.assertEqual(row["house_name"], "রহিম উদ্দিন বেপারীর বাড়ী")
+
+
+
+    def test_export_blocks_duplicate_voter_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "duplicates.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, crop_id INTEGER, import_id INTEGER, serial TEXT,
+                    name TEXT, voter_no TEXT, father TEXT, mother TEXT, occupation TEXT,
+                    birth_date TEXT, address TEXT, house_name TEXT, raw_text TEXT,
+                    confidence REAL, source_type TEXT, verified INTEGER
+                );
+                CREATE TABLE imports (
+                    id INTEGER PRIMARY KEY, file_name TEXT, source_path TEXT, district TEXT, upazila TEXT,
+                    union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT, gender TEXT
+                );
+                CREATE TABLE voter_crops (id INTEGER PRIMARY KEY, page_num INTEGER, slot_index INTEGER);
+                INSERT INTO imports VALUES (1,'list.pdf','source.pdf','লক্ষ্মীপুর','রায়পুর','সোনাপুর','৭','','চর বগা','male');
+                INSERT INTO voter_crops VALUES (1,1,1);
+                INSERT INTO voter_crops VALUES (2,1,2);
+                INSERT INTO house_voters VALUES
+                (1,1,1,'০০০১','শাহ আলম','৫১০৪০৬২৯৯৮৩৪','পিতা','মাতা','কৃষক','১২/০৪/১৯৭২','বাড়ি, গ্রাম','বাড়ি','',90,'pdf-text',1);
+                INSERT INTO house_voters VALUES
+                (2,2,1,'০০০২','অন্য নাম','৫১০৪০৬২৯৯৮৩৪','পিতা','মাতা','কৃষক','১২/০৪/১৯৭২','বাড়ি, গ্রাম','বাড়ি','',90,'pdf-text',1);
+            """)
+            conn.commit()
+            conn.close()
+            def test_conn():
+                connection = sqlite3.connect(db_path)
+                connection.row_factory = sqlite3.Row
+                return connection
+            with patch.object(house_word, "get_conn", test_conn):
+                with self.assertRaisesRegex(ValueError, "একই ভোটার নম্বর"):
+                    house_word.export_house_word(os.path.join(tmp, "duplicates.docx"), [1])
+
+    def test_ocr_words_are_assigned_only_to_their_voter_crop(self):
+        from fitz import Rect
+        words = [
+            {"block": 1, "paragraph": 1, "line": 1, "x0": 10, "y0": 10, "x1": 20, "y1": 20, "text": "নাম:", "confidence": 90},
+            {"block": 1, "paragraph": 1, "line": 1, "x0": 22, "y0": 10, "x1": 55, "y1": 20, "text": "শাহ", "confidence": 88},
+            {"block": 1, "paragraph": 1, "line": 2, "x0": 210, "y0": 10, "x1": 250, "y1": 20, "text": "অন্য", "confidence": 75},
+        ]
+        text, confidence = house_word._ocr_words_in_rect(words, Rect(0, 0, 100, 100))
+        self.assertEqual(text, "নাম: শাহ")
+        self.assertEqual(confidence, 89)
+
+    def test_export_requires_verified_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "test.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, crop_id INTEGER, import_id INTEGER, serial TEXT,
+                    name TEXT, voter_no TEXT, father TEXT, mother TEXT, occupation TEXT,
+                    birth_date TEXT, address TEXT, house_name TEXT, raw_text TEXT,
+                    confidence REAL, source_type TEXT, verified INTEGER
+                );
+                CREATE TABLE imports (
+                    id INTEGER PRIMARY KEY, file_name TEXT, source_path TEXT, district TEXT, upazila TEXT,
+                    union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT, gender TEXT
+                );
+                CREATE TABLE voter_crops (id INTEGER PRIMARY KEY, page_num INTEGER, slot_index INTEGER);
+                INSERT INTO voter_crops VALUES (1, 1, 1);
+                INSERT INTO imports VALUES (1,'list.pdf','source.pdf','লক্ষ্মীপুর','রায়পুর','সোনাপুর','৭','','চর বগা','male');
+                INSERT INTO house_voters VALUES
+                (1,1,1,'০০০১','মোঃ শাহ আলম','৫১০৪০৬২৯৯৮৩৪','মোঃ সুজা মিয়া',
+                 'শুকুরের নেছা','কৃষক','১২/০৪/১৯৭২',
+                 'রহিম উদ্দিন বেপারীর বাড়ী, চরবগা, রায়পুর, লক্ষ্মীপুর',
+                 'রহিম উদ্দিন বেপারীর বাড়ী','raw',100,'pdf-text',0);
+            """)
+            conn.commit()
+            conn.close()
+
+            def test_conn():
+                connection = sqlite3.connect(db_path)
+                connection.row_factory = sqlite3.Row
+                return connection
+            with patch.object(house_word, "get_conn", test_conn):
+                with self.assertRaisesRegex(ValueError, "যাচাই"):
+                    house_word.export_house_word(os.path.join(tmp, "out.docx"), [1])
+
+    def test_export_creates_docx_grouped_by_house_after_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "test.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, crop_id INTEGER, import_id INTEGER, serial TEXT,
+                    name TEXT, voter_no TEXT, father TEXT, mother TEXT, occupation TEXT,
+                    birth_date TEXT, address TEXT, house_name TEXT, raw_text TEXT,
+                    confidence REAL, source_type TEXT, verified INTEGER
+                );
+                CREATE TABLE imports (
+                    id INTEGER PRIMARY KEY, file_name TEXT, source_path TEXT, district TEXT, upazila TEXT,
+                    union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT, gender TEXT
+                );
+                CREATE TABLE voter_crops (id INTEGER PRIMARY KEY, page_num INTEGER, slot_index INTEGER);
+                INSERT INTO voter_crops VALUES (1, 1, 1);
+                INSERT INTO imports VALUES (1,'list.pdf','source.pdf','লক্ষ্মীপুর','রায়পুর','সোনাপুর','৭','','চর বগা','male');
+                INSERT INTO house_voters VALUES
+                (1,1,1,'০০০১','মোঃ শাহ আলম','৫১০৪০৬২৯৯৮৩৪','মোঃ সুজা মিয়া',
+                 'শুকুরের নেছা','কৃষক','১২/০৪/১৯৭২',
+                 'রহিম উদ্দিন বেপারীর বাড়ী, চরবগা, রায়পুর, লক্ষ্মীপুর',
+                 'রহিম উদ্দিন বেপারীর বাড়ী','raw',100,'pdf-text',1);
+            """)
+            conn.commit()
+            conn.close()
+            def test_conn():
+                connection = sqlite3.connect(db_path)
+                connection.row_factory = sqlite3.Row
+                return connection
+            output = os.path.join(tmp, "out.docx")
+            with patch.object(house_word, "get_conn", test_conn):
+                result = house_word.export_house_word(output, [1])
+            self.assertTrue(os.path.isfile(output))
+            self.assertEqual(result["total_voters"], 1)
+            self.assertEqual(result["total_houses"], 1)
+            from docx import Document
+            document = Document(output)
+            self.assertTrue(any("রহিম উদ্দিন বেপারীর বাড়ী" in p.text for p in document.paragraphs))
+            self.assertEqual(len(document.tables), 1)
+            self.assertEqual(len(document.tables[0].rows), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
