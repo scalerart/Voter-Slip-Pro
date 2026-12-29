@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.10.0",
-  "description": "VoterSlip Pro v5.10.0 — verified house-wise Bengali voter register Word export",
+  "version": "5.10.1",
+  "description": "VoterSlip Pro v5.10.1 — verified house-wise Bengali voter register Word export",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

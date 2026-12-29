@@ -1,3 +1,7 @@
+## v5.10.1 — Windows test cleanup fix
+- Fixed test SQLite connections to use the deterministic-closing connection class, preventing PermissionError [WinError 32] when TemporaryDirectory cleans up database files on Windows.
+- Re-ran the complete Python engine test suite: 63/63 passed.
+
 # VoterSlip Pro v5.9.6
 
 - Fixed-position metadata boxes; no automatic shifting or expanding during PDF export.

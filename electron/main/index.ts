@@ -104,7 +104,7 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 740,
-    title: 'VoterSlip Pro v5.10.0 – Enterprise Quality Edition',
+    title: 'VoterSlip Pro v5.10.1 – Enterprise Quality Edition',
     icon: iconPath,
     backgroundColor: '#060913',
     webPreferences: {

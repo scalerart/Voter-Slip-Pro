@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python-engine"))
 from voterslip_engine import house_word
+from voterslip_engine.db import ClosingSQLiteConnection
 
 
 class HouseWordTests(unittest.TestCase):
@@ -59,7 +60,7 @@ class HouseWordTests(unittest.TestCase):
             conn.commit()
             conn.close()
             def test_conn():
-                connection = sqlite3.connect(db_path)
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
                 connection.row_factory = sqlite3.Row
                 return connection
             with patch.object(house_word, "get_conn", test_conn):
@@ -106,7 +107,7 @@ class HouseWordTests(unittest.TestCase):
             conn.close()
 
             def test_conn():
-                connection = sqlite3.connect(db_path)
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
                 connection.row_factory = sqlite3.Row
                 return connection
             with patch.object(house_word, "get_conn", test_conn):
@@ -141,7 +142,7 @@ class HouseWordTests(unittest.TestCase):
             conn.commit()
             conn.close()
             def test_conn():
-                connection = sqlite3.connect(db_path)
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
                 connection.row_factory = sqlite3.Row
                 return connection
             output = os.path.join(tmp, "out.docx")
