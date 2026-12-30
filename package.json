@@ -1,6 +1,6 @@
 {
   "name": "voterslip-pro",
-  "version": "5.10.6",
+  "version": "5.10.8",
   "description": "VoterSlip Pro v5.10.6 — bulk union-folder PDF import with first-page metadata classification",
   "main": "dist-electron/main/index.js",
   "scripts": {

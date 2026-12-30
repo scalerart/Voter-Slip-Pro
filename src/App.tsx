@@ -77,23 +77,54 @@ type SuggestionInputProps = {
 function SuggestionInput({
   label, listId, value, options, placeholder, onChange
 }: SuggestionInputProps) {
+  const [open, setOpen] = useState(false);
+  const filtered = useMemo(() => {
+    const query = value.trim().toLocaleLowerCase();
+    const matches = query
+      ? options.filter(item => item.toLocaleLowerCase().includes(query))
+      : options;
+    return matches.slice(0, 30);
+  }, [options, value]);
+
   return (
-    <label className="suggestion-field text-xs text-slate-300 flex flex-col gap-2">
+    <div className="suggestion-field relative text-xs text-slate-300 flex flex-col gap-2">
       <span>{label}</span>
       <input
-        list={listId}
         value={value}
-        onChange={event => onChange(event.target.value)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onChange={event => { onChange(event.target.value); setOpen(true); }}
+        onKeyDown={event => {
+          if (event.key === 'Escape') setOpen(false);
+          if (event.key === 'Enter' && open && filtered.length) {
+            event.preventDefault(); onChange(filtered[0]); setOpen(false);
+          }
+        }}
         placeholder={placeholder}
         autoComplete="off"
+        spellCheck={false}
+        aria-label={label}
+        aria-expanded={open}
         className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm"
       />
+      {open && filtered.length > 0 && (
+        <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-1 shadow-2xl">
+          {filtered.map((item, index) => (
+            <button key={`${item}-${index}`} type="button"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => { onChange(item); setOpen(false); }}
+              className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-200 hover:bg-emerald-500/15 hover:text-emerald-200">
+              {item}
+            </button>
+          ))}
+        </div>
+      )}
       <span className="suggestion-hint">
         {options.length
           ? `সংরক্ষিত ${options.length}টি মান থেকে বাছুন, অথবা নতুন লিখুন`
           : 'নতুন মান লিখুন; ইম্পোর্ট হলে পরে বাছাইয়ের জন্য সেভ থাকবে'}
       </span>
-    </label>
+    </div>
   );
 }
 
@@ -616,8 +647,8 @@ export default function App() {
       const res = await window.api.rpc('generate_pdf', {
         import_id: selImport, candidate_id: selCandidate, output_path: outPath,
         per_page: perPage, page_size: pageSize, orientation, quality_dpi: qualityDpi,
-        print_mode: printMode, margin_mm: marginMm, gap_mm: gapMm,
-        polling_center: centerOverride, voter_area: areaOverride, ward: wardOverride
+        print_mode: printMode, margin_mm: marginMm, gap_mm: gapMm
+        // Batch exports must use each import record's own metadata; never send shared editor overrides.
       });
       const candidate = candidates.find(c => c.id === selCandidate);
       await window.api.rpc('record_export_job', {
@@ -1027,12 +1058,6 @@ export default function App() {
             )}
           </div>
         )}
-        <datalist id="district-options">{geoOptions.district.map(v => <option key={v} value={v} />)}</datalist>
-        <datalist id="upazila-options">{geoOptions.upazila.map(v => <option key={v} value={v} />)}</datalist>
-        <datalist id="union-options">{geoOptions.union.map(v => <option key={v} value={v} />)}</datalist>
-        <datalist id="ward-options">{geoOptions.ward.map(v => <option key={v} value={v} />)}</datalist>
-        <datalist id="center-options">{geoOptions.center.map(v => <option key={v} value={v} />)}</datalist>
-        <datalist id="area-options">{geoOptions.area.map(v => <option key={v} value={v} />)}</datalist>
 
         {tab === 'dashboard' && (
           <div className="space-y-6">

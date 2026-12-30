@@ -53,6 +53,7 @@ def init_db():
                 union_name TEXT NOT NULL,
                 ward TEXT NOT NULL,
                 polling_center TEXT DEFAULT '',
+                election_date TEXT DEFAULT '',
                 voter_area TEXT NOT NULL,
                 gender TEXT NOT NULL CHECK(gender IN ('male', 'female')),
                 total_pages INTEGER DEFAULT 0,
@@ -157,6 +158,8 @@ def init_db():
                 conn.execute("ALTER TABLE imports ADD COLUMN polling_center TEXT DEFAULT ''")
             if "source_path" not in cols:
                 conn.execute("ALTER TABLE imports ADD COLUMN source_path TEXT DEFAULT ''")
+            if "election_date" not in cols:
+                conn.execute("ALTER TABLE imports ADD COLUMN election_date TEXT DEFAULT ''")
             crop_cols = [r[1] for r in conn.execute("PRAGMA table_info(voter_crops)").fetchall()]
             if "original_serial" not in crop_cols:
                 conn.execute("ALTER TABLE voter_crops ADD COLUMN original_serial TEXT DEFAULT ''")

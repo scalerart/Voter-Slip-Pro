@@ -736,7 +736,7 @@ class EngineValidationTests(unittest.TestCase):
                     })
                 self.assertTrue(edited["updated"])
 
-    def test_batch_generation_forwards_current_metadata_to_single_export(self):
+    def test_batch_generation_uses_each_import_record_without_shared_overrides(self):
         import sqlite3
         from unittest.mock import patch
         from voterslip_engine import generate as generate_module
@@ -756,12 +756,12 @@ class EngineValidationTests(unittest.TestCase):
                 result = generate_batch_pdfs([1], 1, directory, per_page=4)
             self.assertEqual(result["files_generated"], 1)
             kwargs = mocked.call_args.kwargs
-            self.assertEqual(kwargs["polling_center"], "চরবগা সরকারি প্রাথমিক বিদ্যালয়")
+            self.assertIsNone(kwargs["polling_center"])
             self.assertIsNone(kwargs["voter_area_override"])
             self.assertIsNone(kwargs["ward_override"])
             conn.close()
 
-    def test_batch_generation_preserves_explicit_metadata_override(self):
+    def test_batch_generation_ignores_shared_metadata_overrides_to_prevent_cross_file_bleed(self):
         import sqlite3
         from unittest.mock import patch
         from voterslip_engine import generate as generate_module
@@ -782,9 +782,9 @@ class EngineValidationTests(unittest.TestCase):
                     polling_center_override="চরবগা সরকারি প্রাথমিক বিদ্যালয়",
                     voter_area_override="চর বগা", ward_override="৭")
             kwargs = mocked.call_args.kwargs
-            self.assertEqual(kwargs["polling_center"], "চরবগা সরকারি প্রাথমিক বিদ্যালয়")
-            self.assertEqual(kwargs["voter_area_override"], "চর বগা")
-            self.assertEqual(kwargs["ward_override"], "৭")
+            self.assertIsNone(kwargs["polling_center"])
+            self.assertIsNone(kwargs["voter_area_override"])
+            self.assertIsNone(kwargs["ward_override"])
             conn.close()
 
 
