@@ -45,6 +45,30 @@ class HouseWordTests(unittest.TestCase):
         _, warnings = house_word._quality(row, 95, "ocr")
         self.assertNotIn("বাড়ির নাম নির্ধারণ করা যায়নি", warnings)
 
+    def test_house_spelling_variants_merge_into_one_household(self):
+        records = [
+            {"id": 1, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "রহিম উদ্দিন বেপারীর বাড়ী", "address": "রহিম উদ্দিন বেপারীর বাড়ী, চরবগা", "serial": "০০০১"},
+            {"id": 2, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "রহিম উদ্দিন ব্যাপারী বাড়ি", "address": "রহিম উদ্দিন ব্যাপারী বাড়ি, চরবগা", "serial": "০০০২"},
+            {"id": 3, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "রহিম উদ্দিন বেপারী বাড়ী", "address": "রহিম উদ্দিন বেপারী বাড়ী, চরবগা", "serial": "০০০৩"},
+        ]
+        groups = house_word._group_house_records(records)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups[0][1]), 3)
+
+    def test_numbered_houses_are_grouped_by_number_not_all_together(self):
+        records = [
+            {"id": 1, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "", "address": "বাড়ি নং ১২, চরবগা", "serial": "০০০১"},
+            {"id": 2, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "", "address": "বাড়ী নম্বর-১২, চরবগা", "serial": "০০০২"},
+            {"id": 3, "district": "লক্ষ্মীপুর", "upazila": "রায়পুর", "union_name": "সোনাপুর", "ward": "৭", "house_name": "", "address": "বাড়ি নং ১৩, চরবগা", "serial": "০০০৩"},
+        ]
+        groups = house_word._group_house_records(records)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(sorted(len(members) for _, members in groups), [1, 2])
+
+    def test_similar_but_distinct_house_names_do_not_merge_on_shared_word(self):
+        self.assertFalse(house_word._house_names_match("রহিম উদ্দিন বেপারী বাড়ি", "করিম উদ্দিন বেপারী বাড়ি"))
+        self.assertFalse(house_word._house_names_match("মোঃ রহিম উদ্দিন বেপারী বাড়ি", "মোঃ করিম উদ্দিন বেপারী বাড়ি"))
+
     def test_page_ocr_uses_psm6_for_three_column_lists(self):
         import inspect
         source = inspect.getsource(house_word._ocr_page_words)

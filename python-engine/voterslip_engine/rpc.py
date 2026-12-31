@@ -14,6 +14,7 @@ from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples,
 from .generate import generate_slips_pdf, generate_batch_pdfs
 from .house_word import extract_records as extract_house_records, get_records as get_house_records, save_record as save_house_record, export_house_word
 from .bulk_import import bulk_import_folder
+from .digits import bengali_digits
 
 init_db()
 
@@ -258,7 +259,7 @@ def handle_request(method: str, params: dict):
             str(params.get("district", "")).strip(),
             str(params.get("upazila", "")).strip(),
             str(params.get("union_name", "")).strip(),
-            str(params.get("ward", "")).strip(),
+            bengali_digits(str(params.get("ward", "")).strip()),
             str(params.get("polling_center", "")).strip(),
             str(params.get("voter_area", "")).strip(),
             str(params.get("gender", "male")).strip().lower(),

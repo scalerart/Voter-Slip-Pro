@@ -20,6 +20,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from .db import get_conn
+from .digits import bengali_digits
 
 FIELDS = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
 LABELS = {
@@ -72,6 +73,101 @@ def _house_from_address(address: str) -> str:
     if _is_house_number_address(address):
         return ""
     return first or address
+
+
+_HOUSE_PREFIX = re.compile(r"^(?:বাড়ি|বাড়ি|বাড়ী|বাড়ী|ঘর|হোল্ডিং|হাউস)\s*(?:(?:নং|নম্বর|নাম্বার)\s*)?[-:#：]?\s*", re.I)
+_HOUSE_SUFFIX = re.compile(r"\s*(?:বাড়ি|বাড়ি|বাড়ী|বাড়ী|এর\s+বাড়ি|র\s+বাড়ি)$", re.I)
+_HOUSE_SPELLING = {
+    "বাড়ী": "বাড়ি", "বাড়ী": "বাড়ি", "বাড়ি": "বাড়ি",
+    "ব্যাপারী": "বেপারী", "বেপারী": "বেপারী",
+    "পাটওয়ারী": "পাটওয়ারী", "পাটওয়ারী": "পাটওয়ারী",
+    "হাওলাদার": "হাওলাদার", "হাওলাদারী": "হাওলাদার",
+}
+
+
+def _house_number_key(address: str) -> str:
+    """Return a stable key for numbered houses; never collapse distinct numbers."""
+    first = re.split(r"[,،;；|]", _clean(address), maxsplit=1)[0].strip()
+    if not _is_house_number_address(first):
+        return ""
+    value = _HOUSE_PREFIX.sub("", first).strip().translate(BN_DIGITS).upper()
+    value = re.sub(r"\s+", "", value)
+    return value
+
+
+def _normalize_house_name(value: str) -> str:
+    """Normalize harmless Bengali spelling/format variants for household matching."""
+    import unicodedata
+    text = unicodedata.normalize("NFC", _clean(value)).casefold()
+    text = text.replace("ঢ়", "ড়").replace("য়", "য়")
+    text = re.sub(r"[.,;:：|()\[\]{}_\-]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = _HOUSE_SUFFIX.sub("", text).strip()
+    for source, target in _HOUSE_SPELLING.items():
+        text = text.replace(source, target)
+    # Normalize a possessive ending only on the final token (e.g. বেপারীর/বেপারী).
+    words = text.split()
+    if words and words[-1].endswith("র") and len(words[-1]) > 3:
+        words[-1] = words[-1][:-1]
+    return "".join(words)
+
+
+def _house_names_match(left: str, right: str) -> bool:
+    """Conservative fuzzy match: tolerate minor OCR/spelling drift, not shared surnames."""
+    from difflib import SequenceMatcher
+    a, b = _normalize_house_name(left), _normalize_house_name(right)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    # Require substantial whole-name similarity and a meaningful shared identity.
+    ratio = SequenceMatcher(None, a, b).ratio()
+    ignored = {"বাড়ি", "বাড়ী", "বাড়ি", "বাড়ী", "ঘর", "হোল্ডিং", "মোঃ", "মো", "মোসাঃ", "মোসাম্মৎ", "হাজী", "জনাব"}
+    left_tokens = [w for w in re.findall(r"[\u0980-\u09FF]+", _clean(left)) if w not in ignored]
+    right_tokens = [w for w in re.findall(r"[\u0980-\u09FF]+", _clean(right)) if w not in ignored]
+    # The identifying first token must also agree; a shared surname alone is unsafe.
+    if left_tokens and right_tokens and SequenceMatcher(None, left_tokens[0], right_tokens[0]).ratio() < 0.80:
+        return False
+    if min(len(a), len(b)) >= 9 and ratio >= 0.90:
+        return True
+    # Token-level comparison allows spacing variation but not a single shared family word.
+    aw, bw = set(left_tokens), set(right_tokens)
+    if len(aw) >= 2 and len(bw) >= 2:
+        overlap = len(aw & bw) / max(len(aw), len(bw))
+        return overlap >= 0.80 and ratio >= 0.84
+    return False
+
+
+def _group_house_records(records: list[dict]) -> dict:
+    """Group spelling variants under one canonical house, preserving numbered homes."""
+    groups: dict[tuple, list] = {}
+    labels: dict[tuple, str] = {}
+    # Stable source order makes canonical naming deterministic across runs.
+    for record in records:
+        locality = tuple(_clean(record.get(k, "")) for k in ("district", "upazila", "union_name", "ward"))
+        address = _clean(record.get("address", ""))
+        number = _house_number_key(address)
+        house = _clean(record.get("house_name", ""))
+        if number:
+            key = (*locality, "number", number)
+            label = f"বাড়ি নং {number.translate(EN_TO_BN)}"
+        elif house:
+            key = None
+            for candidate, canonical in labels.items():
+                if candidate[:4] == locality and candidate[4] == "name" and _house_names_match(house, canonical):
+                    key = candidate
+                    break
+            if key is None:
+                key = (*locality, "name", _normalize_house_name(house))
+                labels[key] = house
+            label = labels[key]
+        else:
+            # Unknown-house voters must not be silently merged into one household.
+            key = (*locality, "unknown", str(record.get("id", record.get("crop_id", record.get("serial", "")))))
+            label = "বাড়ির নাম/নম্বর উল্লেখ নেই"
+        groups.setdefault(key, []).append(record)
+        labels.setdefault(key, label)
+    return [(labels[key], members) for key, members in groups.items()]
 
 
 def _parse_record(raw_text: str, fallback_serial: str = "") -> dict:
@@ -606,20 +702,10 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
                    if k != "house_name" or not _is_house_number_address(r.get("address", "")))
     ]
 
-    # A house name may recur in another ward/union; include the full locality
-    # in the grouping key so unrelated households are never merged.
-    groups = defaultdict(list)
-    for record in records:
-        group_key = (
-            _clean(record["district"]), _clean(record["upazila"]),
-            _clean(record["union_name"]), _clean(record["ward"]),
-            _clean(record["house_name"]) or (
-                "বাড়ি নম্বরযুক্ত ভোটার (বাড়ির নাম নেই)"
-                if _is_house_number_address(record.get("address", ""))
-                else "বাড়ির নাম/নম্বর উল্লেখ নেই"
-            ),
-        )
-        groups[group_key].append(record)
+    # Merge minor OCR/spelling variants into one household. Locality remains part
+    # of the key, numbered houses are keyed by their actual number, and unknown
+    # houses remain separate to prevent accidental mass-merging.
+    grouped = _group_house_records(records)
 
     voter_numbers = defaultdict(list)
     for record in records:
@@ -661,7 +747,7 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     set_font(title.add_run("বাড়িভিত্তিক পূর্ণাঙ্গ ভোটার তালিকা"), 16, True)
     subtitle = doc.add_paragraph()
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_font(subtitle.add_run(f"মোট ভোটার: {len(records)} জন  |  মোট বাড়ি: {len(groups)}টি"), 9, True)
+    set_font(subtitle.add_run(f"মোট ভোটার: {len(records)} জন  |  মোট বাড়ি: {len(grouped)}টি"), 9, True)
 
     headers = ["ক্রমিক নং", "নাম", "ভোটার নং", "পিতা", "মাতা", "পেশা", "জন্ম তারিখ", "ঠিকানা"]
     widths = [Cm(1.0), Cm(2.55), Cm(2.35), Cm(2.25), Cm(2.15), Cm(1.45), Cm(1.5), Cm(4.75)]
@@ -685,9 +771,8 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
             margins.append(node)
         tcpr.append(margins)
 
-    for group_key in sorted(groups, key=lambda k: (sort_bengali(k[4]), k[0], k[1], k[2], k[3])):
-        district, upazila, union_name, ward, house = group_key
-        members = sorted(groups[group_key], key=lambda r: (
+    for house, group_members in sorted(grouped, key=lambda item: sort_bengali(item[0])):
+        members = sorted(group_members, key=lambda r: (
             int(re.sub(r"[^0-9]", "", str(r["serial"]).translate(BN_DIGITS)) or 0),
             str(r["serial"])
         ))
@@ -695,8 +780,13 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         heading.paragraph_format.space_before = Pt(7)
         heading.paragraph_format.space_after = Pt(2)
         heading.paragraph_format.keep_with_next = True
-        location = " / ".join(part for part in (district, upazila, union_name, f"ওয়ার্ড {ward}" if ward else "") if part)
-        set_font(heading.add_run(f"বাড়ির নাম: {house}  |  মোট ভোটার: {len(members)} জন"), 9, True)
+        first_record = members[0]
+        district = _clean(first_record.get("district", ""))
+        upazila = _clean(first_record.get("upazila", ""))
+        union_name = _clean(first_record.get("union_name", ""))
+        ward = _clean(first_record.get("ward", ""))
+        location = " / ".join(part for part in (district, upazila, union_name, f"ওয়ার্ড {bengali_digits(ward)}" if ward else "") if part)
+        set_font(heading.add_run(f"বাড়ির নাম/নম্বর: {house}  |  মোট ভোটার: {len(members)} জন"), 9, True)
         if location:
             location_line = doc.add_paragraph()
             location_line.paragraph_format.space_after = Pt(1)
@@ -753,7 +843,7 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     temp = destination + ".tmp.docx"
     doc.save(temp)
     os.replace(temp, destination)
-    return {"output_path": destination, "total_voters": len(records), "total_houses": len(groups),
+    return {"output_path": destination, "total_voters": len(records), "total_houses": len(grouped),
             "auto_checked": len(records) - len(unverified), "needs_attention": len(unverified),
             "incomplete_records": len(missing), "duplicate_voter_numbers": duplicate_count,
             "manual_verification_required": False, "unverified_records_included": len(unverified)}

@@ -49,6 +49,8 @@ const mergeTemplateLayout = (saved: any) => {
 };
 type TemplateLayer = keyof typeof DEFAULT_TEMPLATE_LAYOUT;
 
+const toBengaliDigits = (value: unknown) => String(value ?? '').replace(/[0-9]/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)]);
+
 const localFileUrl = (filePath: string) => {
   const normalized = filePath.replace(/\\/g, '/');
   const absolutePath = normalized.startsWith('/') ? normalized : `/${normalized}`;
@@ -72,10 +74,11 @@ type SuggestionInputProps = {
   options: string[];
   placeholder: string;
   onChange: (value: string) => void;
+  tr: (bn: string, en: string) => string;
 };
 
 function SuggestionInput({
-  label, listId, value, options, placeholder, onChange
+  label, listId, value, options, placeholder, onChange, tr
 }: SuggestionInputProps) {
   return (
     <label className="suggestion-field text-xs text-slate-300 flex flex-col gap-2">
@@ -90,8 +93,8 @@ function SuggestionInput({
       />
       <span className="suggestion-hint">
         {options.length
-          ? `সংরক্ষিত ${options.length}টি মান থেকে বাছুন, অথবা নতুন লিখুন`
-          : 'নতুন মান লিখুন; ইম্পোর্ট হলে পরে বাছাইয়ের জন্য সেভ থাকবে'}
+          ? tr(`সংরক্ষিত ${options.length}টি মান থেকে বাছুন, অথবা নতুন লিখুন`, `Choose from ${options.length} saved values or enter a new one`)
+          : tr('নতুন মান লিখুন; ইম্পোর্ট হলে পরে বাছাইয়ের জন্য সেভ থাকবে', 'Enter a new value; it will be saved for future suggestions after import')}
       </span>
     </label>
   );
@@ -123,7 +126,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       setRecords(rows || []);
       setPage(0);
     } catch (error: any) {
-      setStatus({ type: 'err', text: 'ভোটার রেকর্ড লোড হয়নি: ' + error.message });
+      setStatus({ type: 'err', text: tr('ভোটার রেকর্ড লোড হয়নি: ', 'Could not load voter records: ') + error.message });
     } finally {
       setLoadingRecords(false);
     }
@@ -144,18 +147,18 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     setBusy(true);
     try {
       const result = await window.api.rpc('save_house_voter', { ...record, verified: false });
-      setStatus({ type: 'ok', text: `সিরিয়াল ${record.serial} এর সংশোধিত তথ্য সংরক্ষিত হয়েছে।` });
+      setStatus({ type: 'ok', text: tr(`সিরিয়াল ${record.serial} এর সংশোধিত তথ্য সংরক্ষিত হয়েছে।`, `Updated record ${record.serial} was saved.`) });
       await loadRecords();
     } catch (error: any) {
-      setStatus({ type: 'err', text: 'তথ্য সংরক্ষণ হয়নি: ' + error.message });
+      setStatus({ type: 'err', text: tr('তথ্য সংরক্ষণ হয়নি: ', 'Could not save data: ') + error.message });
     } finally {
       setBusy(false);
     }
   };
   const extract = async (force = false) => {
-    if (!selected.length) return setStatus({ type: 'warn', text: 'প্রথমে অন্তত একটি ভোটার PDF নির্বাচন করুন।' });
+    if (!selected.length) return setStatus({ type: 'warn', text: tr('প্রথমে অন্তত একটি ভোটার PDF নির্বাচন করুন।', 'Select at least one voter PDF first.') });
     setBusy(true);
-    setStatus({ type: 'ok', text: 'নির্বাচিত PDF বিশ্লেষণ চলছে—প্রতি পৃষ্ঠায় একবার OCR, একই পৃষ্ঠার ফল সব ভোটারে পুনর্ব্যবহার করা হচ্ছে...' });
+    setStatus({ type: 'ok', text: tr('নির্বাচিত PDF বিশ্লেষণ চলছে—প্রতি পৃষ্ঠায় একবার OCR, একই পৃষ্ঠার ফল সব ভোটারে পুনর্ব্যবহার করা হচ্ছে...', 'Analyzing selected PDFs — OCR runs once per page and the result is reused for all voters on that page...') });
     try {
       const result = await window.api.rpc('extract_house_voters', { import_ids: selected, force });
       await loadRecords();
@@ -164,14 +167,14 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
         text: `${result.message} সময়: ${result.elapsed_sec ?? '—'} সেকেন্ড; পৃষ্ঠা OCR: ${result.page_ocr_runs ?? '—'}; Cache পৃষ্ঠা: ${result.cached_ocr_pages ?? 0}; প্রতি-ভোটার অতিরিক্ত OCR: ০; প্রক্রিয়াকৃত: ${result.processed}, নতুন: ${result.inserted}, আগে ছিল/বাদ: ${result.already_exists}, অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}.` 
       });
     } catch (error: any) {
-      setStatus({ type: 'err', text: 'তথ্য সংগ্রহ ব্যর্থ: ' + error.message });
+      setStatus({ type: 'err', text: tr('তথ্য সংগ্রহ ব্যর্থ: ', 'Data extraction failed: ') + error.message });
     } finally {
       setBusy(false);
     }
   };
   const exportWord = async () => {
-    if (!selected.length) return setStatus({ type: 'warn', text: 'Word তৈরির জন্য PDF নির্বাচন করুন।' });
-    const output = await window.api.pickSaveWord('বাড়িভিত্তিক-ভোটার-তালিকা.docx');
+    if (!selected.length) return setStatus({ type: 'warn', text: tr('Word তৈরির জন্য PDF নির্বাচন করুন।', 'Select PDFs to create the Word document.') });
+    const output = await window.api.pickSaveWord(tr('বাড়িভিত্তিক-ভোটার-তালিকা.docx', 'House-wise-Voter-Register.docx'));
     if (!output) return;
     setBusy(true);
     try {
@@ -179,7 +182,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। হাতে Verified করা লাগেনি। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.` , filePath: result.output_path });
       await window.api.openInFolder(result.output_path);
     } catch (error: any) {
-      setStatus({ type: 'err', text: 'Word Export হয়নি: ' + error.message });
+      setStatus({ type: 'err', text: tr('Word Export হয়নি: ', 'Word export failed: ') + error.message });
     } finally {
       setBusy(false);
     }
@@ -195,8 +198,8 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const attentionCount = records.length - autoCheckedCount;
   const completeCount = records.filter(row => ['serial','name','voter_no','father','mother','occupation','birth_date','address','house_name'].every(k => String(row[k] || '').trim())).length;
   const fields: [string,string][] = [
-    ['serial','ক্রমিক'],['name','নাম'],['voter_no','ভোটার নং'],['father','পিতা'],['mother','মাতা'],
-    ['occupation','পেশা'],['birth_date','জন্ম তারিখ'],['address','পূর্ণ ঠিকানা'],['house_name','বাড়ির নাম']
+    ['serial',tr('ক্রমিক','Serial')],['name',tr('নাম','Name')],['voter_no',tr('ভোটার নং','Voter No.')],['father',tr('পিতা','Father')],['mother',tr('মাতা','Mother')],
+    ['occupation',tr('পেশা','Occupation')],['birth_date',tr('জন্ম তারিখ','Date of birth')],['address',tr('পূর্ণ ঠিকানা','Full address')],['house_name',tr('বাড়ির নাম','House name')]
   ];
 
   return <div className="space-y-5">
@@ -206,17 +209,17 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     </div>
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {[
-        ['নির্বাচিত PDF',selected.length],['মোট রেকর্ড',records.length],['অটো-চেক সম্পূর্ণ',autoCheckedCount],['সতর্কতা',attentionCount]
+        [tr('নির্বাচিত PDF','Selected PDFs'),selected.length],[tr('মোট রেকর্ড','Total records'),records.length],[tr('অটো-চেক সম্পূর্ণ','Auto-check complete'),autoCheckedCount],[tr('সতর্কতা','Needs review'),attentionCount]
       ].map(([label,value])=><div key={String(label)} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3"><div className="text-xs text-slate-400">{label}</div><div className="mt-1 text-xl font-bold text-white">{value}</div></div>)}
     </div>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">{tr('ভোটার PDF নির্বাচন','Select voter PDFs')}</h3><div className="flex gap-2"><button onClick={()=>setSelected(imports.map(i=>i.id))} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200">সব নির্বাচন</button><button onClick={()=>setSelected([])} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200">সব বাদ</button></div></div>
+      <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-white">{tr('ভোটার PDF নির্বাচন','Select voter PDFs')}</h3><div className="flex gap-2"><button onClick={()=>setSelected(imports.map(i=>i.id))} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200">{tr('সব নির্বাচন', 'Select all')}</button><button onClick={()=>setSelected([])} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200">{tr('সব বাদ', 'Clear selection')}</button></div></div>
       {imports.length ? <div className="max-h-52 overflow-y-auto grid md:grid-cols-2 gap-2">
         {imports.map(imp=><label key={imp.id} className="flex items-start gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300">
           <input type="checkbox" checked={selected.includes(imp.id)} onChange={()=>toggleImport(imp.id)} className="mt-0.5 accent-emerald-500"/>
-          <span className="min-w-0"><b className="block text-slate-100">{imp.file_name}</b><span>{imp.district} / {imp.upazila} / {imp.union_name} · ওয়ার্ড {imp.ward} · {imp.gender === 'male' ? 'পুরুষ' : 'মহিলা'} · {imp.total_crops} জন</span></span>
+          <span className="min-w-0"><b className="block text-slate-100">{imp.file_name}</b><span>{imp.district} / {imp.upazila} / {imp.union_name} · ওয়ার্ড {toBengaliDigits(imp.ward)} · {imp.gender === 'male' ? tr('পুরুষ', 'Male') : tr('মহিলা', 'Female')} · {imp.total_crops} জন</span></span>
         </label>)}
-      </div> : <p className="text-sm text-amber-300">প্রথমে Import Voter PDF থেকে ভোটার তালিকা ইম্পোর্ট করুন।</p>}
+      </div> : <p className="text-sm text-amber-300">{tr('প্রথমে Import Voter PDF থেকে ভোটার তালিকা ইম্পোর্ট করুন।', 'Import voter lists from Import Voter PDF first.')}</p>}
       <div className="flex flex-wrap gap-2">
         <button disabled={busy || !selected.length} onClick={()=>extract(false)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileSpreadsheet size={16}/> {tr('তথ্য সংগ্রহ / OCR চালান','Extract voter data')}</button>
         <button disabled={busy || !selected.length} onClick={()=>extract(true)} className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 px-4 py-2.5 text-sm font-semibold text-amber-200 disabled:opacity-40"><FileCheck2 size={16}/> পুরোনো OCR ফলাফল নতুন করে তৈরি</button>
@@ -226,15 +229,15 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       <p className="text-xs text-emerald-300">স্বয়ংক্রিয় ব্যবস্থা: PDF Text Layer ও Bengali OCR থেকে তথ্য সংগ্রহ করে নম্বরের দৈর্ঘ্য, তারিখ, প্রয়োজনীয় ফিল্ড, অসম্পূর্ণতা ও ডুপ্লিকেট পরীক্ষা করা হয়। Word Export-এর আগে হাতে Verified করা বাধ্যতামূলক নয়। OCR-এ অস্পষ্ট অংশ অনুমান করে পূরণ করা হয় না; সেগুলো সতর্কতা হিসেবে দেখানো হয়।</p>
     </section>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">স্বয়ংক্রিয়ভাবে সংগৃহীত তথ্য · প্রয়োজনে সম্পাদনা</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder="সিরিয়াল / নাম / বাড়ি খুঁজুন" className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
-      {loadingRecords ? <p className="p-6 text-center text-slate-400">লোড হচ্ছে...</p> : !visible.length ? <p className="p-8 text-center text-sm text-slate-500">এখনো কোনো রেকর্ড নেই। প্রথমে তথ্য সংগ্রহ করুন।</p> : <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">{tr('স্বয়ংক্রিয়ভাবে সংগৃহীত তথ্য · প্রয়োজনে সম্পাদনা', 'Automatically extracted data · edit if needed')}</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder={tr("সিরিয়াল / নাম / বাড়ি খুঁজুন", "Search serial / name / house")} className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
+      {loadingRecords ? <p className="p-6 text-center text-slate-400">{tr('লোড হচ্ছে...', 'Loading...')}</p> : !visible.length ? <p className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো রেকর্ড নেই। প্রথমে তথ্য সংগ্রহ করুন।', 'No records yet. Extract the data first.')}</p> : <div className="space-y-3">
         {visible.map(row=><div key={row.id} className={`rounded-xl border p-3 ${row.verified ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/20 bg-slate-950/70'}`}>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : row.source_type.includes('cached-ocr') ? 'Import-time OCR cache' : `OCR / Text score ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
             {fields.map(([key,label])=><label key={key} className="flex flex-col gap-1 text-[11px] text-slate-400">{label}<input value={row[key] || ''} onChange={e=>patchRecord(row.id,key,e.target.value)} className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"/></label>)}
           </div>
-          <details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{row.raw_text || 'PDF Text Layer / OCR text পাওয়া যায়নি। মূল PDF দেখে তথ্য পূরণ করুন।'}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>মূল PDF ফাইল দেখুন</button></details>
-          <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">সংশোধিত তথ্য সংরক্ষণ</button></div>
+          <details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">{tr('মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন', 'View raw text from source PDF')}</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{row.raw_text || tr('PDF Text Layer / OCR text পাওয়া যায়নি। মূল PDF দেখে তথ্য পূরণ করুন।', 'No PDF text layer or OCR text was found. Check the source PDF and enter the data manually.')}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>{tr('মূল PDF ফাইল দেখুন', 'Open source PDF')}</button></details>
+          <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{tr('সংশোধিত তথ্য সংরক্ষণ', 'Save corrected data')}</button></div>
         </div>)}
         <div className="flex items-center justify-between text-xs text-slate-400"><span>{filtered.length}টি রেকর্ড · পৃষ্ঠা {page+1}/{pageCount}</span><div className="flex gap-2"><button disabled={page===0} onClick={()=>setPage(v=>Math.max(0,v-1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">আগের</button><button disabled={page+1>=pageCount} onClick={()=>setPage(v=>Math.min(pageCount-1,v+1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">পরের</button></div></div>
       </div>}
@@ -245,8 +248,9 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
 
 export default function App() {
   const [tab, setTab] = useState<'dashboard' | 'import' | 'locations' | 'candidates' | 'generate' | 'history' | 'settings' | 'houseword'>('dashboard');
-  const [uiLang, setUiLang] = useState<'bn' | 'en'>('bn');
+  const [uiLang, setUiLang] = useState<'bn' | 'en'>(() => localStorage.getItem('voterslip-language') === 'en' ? 'en' : 'bn');
   const tr = (bn: string, en: string) => uiLang === 'bn' ? bn : en;
+  useEffect(() => { localStorage.setItem('voterslip-language', uiLang); }, [uiLang]);
   const [imports, setImports] = useState<any[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
   const [stats, setStats] = useState({ imports: 0, crops: 0, candidates: 0, exports: 0 });
@@ -399,13 +403,13 @@ export default function App() {
         setDistrict(imps[0].district || '');
         setUpazila(imps[0].upazila || '');
         setUnionName(imps[0].union_name || '');
-        setWard(imps[0].ward || '');
+        setWard(toBengaliDigits(imps[0].ward || '')); 
         setPollingCenter(imps[0].polling_center || '');
         setVoterArea(imps[0].voter_area || '');
         setGender(imps[0].gender === 'female' ? 'female' : 'male');
         setCenterOverride(imps[0].polling_center || '');
         setAreaOverride(imps[0].voter_area || '');
-        setWardOverride(imps[0].ward || '');
+        setWardOverride(toBengaliDigits(imps[0].ward || '')); 
       }
       if (cands?.length && !selCandidate) setSelCandidate(cands[0].id);
     } catch (e: any) {
@@ -448,7 +452,7 @@ export default function App() {
       if (filterWard && i.ward !== filterWard) return false;
       if (filterCenter && i.polling_center !== filterCenter) return false;
       if (!searchGeo.trim()) return true;
-      const hay = `${i.file_name || ''} ${i.district} ${i.upazila} ${i.union_name} ${i.ward} ${i.polling_center || ''} ${i.voter_area}`.toLowerCase();
+      const hay = `${i.file_name || ''} ${i.district} ${i.upazila} ${i.union_name} ${toBengaliDigits(i.ward)} ${i.polling_center || ''} ${i.voter_area}`.toLowerCase();
       return hay.includes(searchGeo.trim().toLowerCase());
     });
   }, [imports, filterGender, searchGeo, filterDistrict, filterUpazila, filterUnion, filterWard, filterCenter]);
@@ -463,7 +467,7 @@ export default function App() {
   );
 
   const downloadImportPdf = async (imp: any) => {
-    const outPath = await window.api.pickSavePdf(imp.file_name || `voter-list-W${imp.ward}.pdf`);
+    const outPath = await window.api.pickSavePdf(imp.file_name || `voter-list-W${toBengaliDigits(imp.ward)}.pdf`);
     if (!outPath) return;
     setBusy(true);
     try {
@@ -481,7 +485,7 @@ export default function App() {
     setBusy(true);
     try {
       const res = await window.api.rpc('delete_import', { id: imp.id });
-      setStatus({ type: 'ok', text: tr('ইমপোর্ট ও সংশ্লিষ্ট ক্রপ সফলভাবে ডিলেট হয়েছে।', 'Import and related crops deleted successfully.') });
+      setStatus({ type: 'ok', text: tr(tr('ইমপোর্ট ও সংশ্লিষ্ট ক্রপ সফলভাবে ডিলেট হয়েছে।', 'Import and related crops deleted successfully.'), 'Import and related crops deleted successfully.') });
       await loadAll();
     } catch (e: any) {
       setStatus({ type: 'err', text: tr('ডিলেট ব্যর্থ: ', 'Delete failed: ') + e.message });
@@ -514,7 +518,7 @@ export default function App() {
     try {
       await window.api.rpc('delete_export_job', { id: job.id, delete_file: true });
       await loadAll();
-      setStatus({ type: 'ok', text: 'PDF Job ও ফাইল মুছে ফেলা হয়েছে।' });
+      setStatus({ type: 'ok', text: tr(tr('PDF Job ও ফাইল মুছে ফেলা হয়েছে।', 'PDF job and file deleted.'), 'PDF job and file deleted.') });
     } catch (e: any) { setStatus({ type: 'err', text: 'Job মুছতে সমস্যা: ' + e.message }); }
   };
 
@@ -608,7 +612,7 @@ export default function App() {
   const handleGenerate = async () => {
     if (!selImport || !selCandidate) return setStatus({ type: 'warn', text: 'ভোটার তালিকা এবং প্রার্থী নির্বাচন করুন।' });
     const impObj = imports.find(i => i.id === selImport);
-    const outPath = await window.api.pickSavePdf(`VoterSlips_Ward${impObj?.ward || 'All'}_${perPage}up.pdf`);
+    const outPath = await window.api.pickSavePdf(`VoterSlips_Ward${toBengaliDigits(impObj?.ward || 'All')}_${perPage}up.pdf`);
     if (!outPath) return;
     setBusy(true);
     setStatus({ type: 'ok', text: 'আপনার নির্বাচিত স্লিপ ডিজাইন অনুযায়ী PDF তৈরি হচ্ছে...' });
@@ -798,12 +802,12 @@ export default function App() {
     const imp = imports.find(item => item.id === id);
     setCenterOverride(imp?.polling_center || '');
     setAreaOverride(imp?.voter_area || '');
-    setWardOverride(imp?.ward || '');
+    setWardOverride(toBengaliDigits(imp?.ward || '')); 
     if (imp) {
       setDistrict(imp.district || '');
       setUpazila(imp.upazila || '');
       setUnionName(imp.union_name || '');
-      setWard(imp.ward || '');
+      setWard(toBengaliDigits(imp.ward || '')); 
       setPollingCenter(imp.polling_center || '');
       setVoterArea(imp.voter_area || '');
       setGender(imp.gender === 'female' ? 'female' : 'male');
@@ -932,7 +936,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.10.2</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.11.1</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -985,7 +989,7 @@ export default function App() {
           <div className="flex items-center gap-1.5 font-semibold mb-1">
             <ShieldCheck size={15} /> SHA-256 + Center DB
           </div>
-          ইউনিয়ন, ওয়ার্ড, কেন্দ্র ও লিঙ্গ ধরে সেভ থাকে।
+          {tr('ইউনিয়ন, ওয়ার্ড, কেন্দ্র ও লিঙ্গ ধরে সেভ থাকে।', 'Saved by union, ward, polling centre and gender.')}
         </div>
       </aside>
 
@@ -1023,7 +1027,7 @@ export default function App() {
             </div>
             {status.filePath && (
               <button onClick={() => window.api.openInFolder(status.filePath!)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-200 text-xs font-semibold">
-                <FolderOpen size={14} /> ফোল্ডার খুলুন
+                <FolderOpen size={14} /> {tr('ফোল্ডার খুলুন', 'Open folder')}
               </button>
             )}
           </div>
@@ -1064,12 +1068,12 @@ export default function App() {
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              <SuggestionInput label={tr('জেলা', 'District')} listId="district-options" value={district} options={geoOptions.district} onChange={setDistrict} placeholder={tr('জেলা নির্বাচন বা লিখুন', 'Choose or enter district')} />
-              <SuggestionInput label={tr('উপজেলা', 'Upazila')} listId="upazila-options" value={upazila} options={geoOptions.upazila} onChange={setUpazila} placeholder={tr('উপজেলা নির্বাচন বা লিখুন', 'Choose or enter upazila')} />
-              <SuggestionInput label={tr('ইউনিয়ন', 'Union')} listId="union-options" value={unionName} options={geoOptions.union} onChange={setUnionName} placeholder={tr('ইউনিয়ন নির্বাচন বা লিখুন', 'Choose or enter union')} />
-              <SuggestionInput label={tr('ওয়ার্ড নম্বর', 'Ward No.')} listId="ward-options" value={ward} options={geoOptions.ward} onChange={setWard} placeholder={tr('ওয়ার্ড নির্বাচন বা লিখুন', 'Choose or enter ward')} />
-              <SuggestionInput label={tr('ভোট কেন্দ্রের নাম', 'Polling Centre')} listId="center-options" value={pollingCenter} options={geoOptions.center} onChange={setPollingCenter} placeholder={tr('কেন্দ্র নির্বাচন বা লিখুন', 'Choose or enter polling centre')} />
-              <SuggestionInput label={tr('ভোটার এলাকা', 'Voter Area')} listId="area-options" value={voterArea} options={geoOptions.area} onChange={setVoterArea} placeholder={tr('এলাকা নির্বাচন বা লিখুন', 'Choose or enter voter area')} />
+              <SuggestionInput tr={tr} label={tr('জেলা', 'District')} listId="district-options" value={district} options={geoOptions.district} onChange={setDistrict} placeholder={tr('জেলা নির্বাচন বা লিখুন', 'Choose or enter district')} />
+              <SuggestionInput tr={tr} label={tr('উপজেলা', 'Upazila')} listId="upazila-options" value={upazila} options={geoOptions.upazila} onChange={setUpazila} placeholder={tr('উপজেলা নির্বাচন বা লিখুন', 'Choose or enter upazila')} />
+              <SuggestionInput tr={tr} label={tr('ইউনিয়ন', 'Union')} listId="union-options" value={unionName} options={geoOptions.union} onChange={setUnionName} placeholder={tr('ইউনিয়ন নির্বাচন বা লিখুন', 'Choose or enter union')} />
+              <SuggestionInput tr={tr} label={tr('ওয়ার্ড নম্বর', 'Ward No.')} listId="ward-options" value={ward} options={geoOptions.ward} onChange={value => setWard(toBengaliDigits(value))} placeholder={tr('ওয়ার্ড নির্বাচন বা লিখুন', 'Choose or enter ward')} />
+              <SuggestionInput tr={tr} label={tr('ভোট কেন্দ্রের নাম', 'Polling Centre')} listId="center-options" value={pollingCenter} options={geoOptions.center} onChange={setPollingCenter} placeholder={tr('কেন্দ্র নির্বাচন বা লিখুন', 'Choose or enter polling centre')} />
+              <SuggestionInput tr={tr} label={tr('ভোটার এলাকা', 'Voter Area')} listId="area-options" value={voterArea} options={geoOptions.area} onChange={setVoterArea} placeholder={tr('এলাকা নির্বাচন বা লিখুন', 'Choose or enter voter area')} />
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('লিঙ্গ নির্বাচন', 'Gender')}<select value={gender} onChange={e => setGender(e.target.value as any)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">
                 <option value="male">{tr('পুরুষ ভোটার', 'Male voters')}</option>
                 <option value="female">{tr('মহিলা ভোটার', 'Female voters')}</option>
@@ -1083,9 +1087,9 @@ export default function App() {
                 <button onClick={async () => { const folder = await window.api.pickFolder(); if (!folder) return; try { const saved = await window.api.rpc('set_storage_root', { storage_root: folder }); setStorageRoot(saved.storage_root); setStatus({ type: 'ok', text: tr('নতুন সংরক্ষণ ড্রাইভ সেট হয়েছে। পরবর্তী ইমপোর্ট এখানে সেভ হবে।', 'Storage drive saved. Future imports will be stored here.') }); } catch (e: any) { setStatus({ type: 'err', text: e.message }); } }} className="rounded-lg bg-sky-700 hover:bg-sky-600 px-3 py-2 text-xs font-semibold text-white">{tr('ড্রাইভ নির্বাচন', 'Choose drive')}</button>
               </div>
               <div className="sm:col-span-2 xl:col-span-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-teal-500/5 p-4 space-y-3">
-                <div className="flex items-center gap-2"><FolderOpen className="text-emerald-300" size={20}/><div><h3 className="font-semibold text-emerald-100">একসাথে সম্পূর্ণ ইউনিয়নের ভোটার PDF ফোল্ডার Import</h3><p className="text-xs text-slate-400 mt-1">প্রতিটি PDF-এর প্রথম পাতা থেকে জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড ও লিঙ্গ শনাক্ত করে আলাদা সংরক্ষণ হবে।</p></div></div>
+                <div className="flex items-center gap-2"><FolderOpen className="text-emerald-300" size={20}/><div><h3 className="font-semibold text-emerald-100">{tr('একসাথে সম্পূর্ণ ইউনিয়নের ভোটার PDF ফোল্ডার Import', 'Bulk import a complete union voter PDF folder')}</h3><p className="text-xs text-slate-400 mt-1">{tr('প্রতিটি PDF-এর প্রথম পাতা থেকে জেলা, উপজেলা, ইউনিয়ন, ওয়ার্ড ও লিঙ্গ শনাক্ত করে আলাদা সংরক্ষণ হবে।', 'District, upazila, union, ward and gender are detected from each PDF first page and saved separately.')}</p></div></div>
                 <div className="flex flex-col sm:flex-row gap-2"><input value={bulkFolderPath} readOnly placeholder="ইউনিয়নের PDF ফোল্ডার নির্বাচন করুন..." className="min-w-0 flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs text-slate-300"/><button disabled={busy} onClick={async()=>{const p=await window.api.pickFolder();if(p)setBulkFolderPath(p);}} className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2.5 text-sm">ফোল্ডার নির্বাচন</button><button disabled={busy || !bulkFolderPath} onClick={handleBulkFolderImport} className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40">{busy?'প্রসেস হচ্ছে...':'সব PDF একসাথে Import'}</button></div>
-                <p className="text-[11px] text-amber-200/80">নিরাপত্তা: জেলা/উপজেলা/ইউনিয়ন/ওয়ার্ড/লিঙ্গ প্রথম পাতা থেকে স্পষ্টভাবে শনাক্ত না হলে ফাইলটি ভুল জায়গায় সেভ না করে বাদ দেওয়া হবে। একই SHA-256 ফাইল দ্বিতীয়বার Import হবে না।</p>
+                <p className="text-[11px] text-amber-200/80">{tr('নিরাপত্তা: জেলা/উপজেলা/ইউনিয়ন/ওয়ার্ড/লিঙ্গ প্রথম পাতা থেকে স্পষ্টভাবে শনাক্ত না হলে ফাইলটি ভুল জায়গায় সেভ না করে বাদ দেওয়া হবে। একই SHA-256 ফাইল দ্বিতীয়বার Import হবে না।', 'Safety: files are skipped if district, upazila, union, ward or gender cannot be identified clearly. Duplicate files are blocked by SHA-256.')}</p>
               </div>
               <div className="flex gap-2">
                 <input value={pdfPath} readOnly placeholder="PDF ফাইল..." className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm text-slate-400 truncate" />
@@ -1114,7 +1118,7 @@ export default function App() {
               <label className="sm:col-span-2 xl:col-span-3 flex flex-col gap-2 text-xs text-slate-300">সম্পাদনার জন্য ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন
                 <select value={selImport || ''} onChange={e=>selectImport(Number(e.target.value))} className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm">
                   <option value="">তালিকা নির্বাচন করুন</option>
-                  {imports.map((imp:any)=><option key={imp.id} value={imp.id}>{imp.district} / {imp.upazila} / {imp.union_name} / ওয়ার্ড {imp.ward} / {imp.polling_center || 'কেন্দ্র নেই'} / {imp.gender==='male'?'পুরুষ':'মহিলা'}</option>)}
+                  {imports.map((imp:any)=><option key={imp.id} value={imp.id}>{imp.district} / {imp.upazila} / {imp.union_name} / ওয়ার্ড {toBengaliDigits(imp.ward)} / {imp.polling_center || 'কেন্দ্র নেই'} / {imp.gender==='male'?'পুরুষ':'মহিলা'}</option>)}
                 </select>
               </label>
               <button disabled={busy || !selImport} onClick={handleUpdateImportMetadata} className="sm:col-span-2 xl:col-span-3 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sm font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-40">
@@ -1158,7 +1162,7 @@ export default function App() {
             <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/70 p-4 space-y-3">
               <div><h3 className="font-semibold text-white">{tr('ভোটার সিরিয়াল দিয়ে খুঁজুন','Find voter by serial')}</h3><p className="text-xs text-slate-400 mt-1">০১ / ০০১ / ০০০১ / ০০০০০০১—শুরুর শূন্য থাকুক বা না থাকুক, একই সিরিয়াল হিসেবে খোঁজা হবে।</p></div>
               <div className="flex flex-col sm:flex-row gap-2"><input value={serialQuery} onChange={e=>setSerialQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&handleSerialSearch()} placeholder="যেমন: ০০০১" className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"/><button disabled={serialSearching} onClick={handleSerialSearch} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{serialSearching?'খোঁজা হচ্ছে...':'সিরিয়াল খুঁজুন'}</button></div>
-              {serialResults.length>0 && <div className="space-y-2">{serialResults.map((r:any)=><div key={r.crop_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div><div className="font-semibold text-emerald-300">সিরিয়াল: {r.original_serial} · পৃষ্ঠা {r.page_num}</div><div className="mt-1 text-xs text-slate-300">{r.district} / {r.upazila} / {r.union_name} / ওয়ার্ড {r.ward} · {r.polling_center || 'কেন্দ্র উল্লেখ নেই'} · {r.gender==='male'?'পুরুষ':'মহিলা'}</div><div className="mt-1 text-[11px] text-slate-500">{r.file_name}</div></div><div className="flex gap-2"><button onClick={()=>handleSerialPreview(r.crop_id)} className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">ক্রপ দেখুন</button><button onClick={()=>window.api.openInFolder(r.source_path)} className="rounded-lg border border-sky-500/30 px-3 py-2 text-xs text-sky-300">মূল PDF</button></div></div>)}</div>}
+              {serialResults.length>0 && <div className="space-y-2">{serialResults.map((r:any)=><div key={r.crop_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div><div className="font-semibold text-emerald-300">{tr('সিরিয়াল', 'Serial')}: {toBengaliDigits(r.original_serial)} · {tr('পৃষ্ঠা', 'Page')} {toBengaliDigits(r.page_num)}</div><div className="mt-1 text-xs text-slate-300">{r.district} / {r.upazila} / {r.union_name} / ওয়ার্ড {toBengaliDigits(r.ward)} · {r.polling_center || 'কেন্দ্র উল্লেখ নেই'} · {r.gender==='male'?'পুরুষ':'মহিলা'}</div><div className="mt-1 text-[11px] text-slate-500">{r.file_name}</div></div><div className="flex gap-2"><button onClick={()=>handleSerialPreview(r.crop_id)} className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">{tr('ক্রপ দেখুন', 'View crop')}</button><button onClick={()=>window.api.openInFolder(r.source_path)} className="rounded-lg border border-sky-500/30 px-3 py-2 text-xs text-sky-300">{tr('মূল PDF', 'Source PDF')}</button></div></div>)}</div>}
               {serialPreview && <div className="rounded-xl border border-emerald-500/20 bg-white p-3"><div className="mb-2 text-xs font-semibold text-slate-700">সিরিয়াল {serialPreview.serial} · পৃষ্ঠা {serialPreview.page_num} · বর্ডার ছাড়া ভোটার ক্রপ</div><img src={serialPreview.data_url} alt={`Serial ${serialPreview.serial}`} className="mx-auto max-h-56 w-full object-contain"/></div>}
             </div>
 
@@ -1180,12 +1184,12 @@ export default function App() {
                   {filteredImports.map(imp => (
                     <tr key={imp.id} className="hover:bg-slate-800/30">
                       <td className="p-3.5">{imp.district} / {imp.upazila}</td>
-                      <td className="p-3.5">{imp.union_name} — ওয়ার্ড {imp.ward}</td>
+                      <td className="p-3.5">{imp.union_name} — ওয়ার্ড {toBengaliDigits(imp.ward)}</td>
                       <td className="p-3.5 text-slate-200">{imp.polling_center || '—'}</td>
                       <td className="p-3.5 text-slate-300">{imp.voter_area}</td>
                       <td className="p-3.5">
                         <span className={`px-2.5 py-1 rounded-full text-xs ${imp.gender === 'male' ? 'bg-sky-500/15 text-sky-300' : 'bg-pink-500/15 text-pink-300'}`}>
-                          {imp.gender === 'male' ? 'পুরুষ' : 'মহিলা'}
+                          {imp.gender === 'male' ? tr('পুরুষ', 'Male') : tr('মহিলা', 'Female')}
                         </span>
                       </td>
                       <td className="p-3.5 text-xs">
@@ -1198,7 +1202,7 @@ export default function App() {
                       <td className="p-3.5">
                         <div className="flex justify-end gap-2">
                           <button title={tr('মূল PDF ডাউনলোড', 'Download original PDF')} onClick={() => downloadImportPdf(imp)} className="rounded-lg border border-sky-500/20 bg-sky-500/10 p-2 text-sky-300 hover:border-sky-400/40"><Download size={15} /></button>
-                          <button title={tr('ভোটার তালিকা মুছুন', 'Delete voter list')} disabled={busy} onClick={() => deleteImport(imp)} className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2 text-rose-400 hover:border-rose-400/40"><Trash2 size={15} /></button>
+                          <button title={tr(tr('ভোটার তালিকা মুছুন', 'Delete voter list'), 'Delete voter list')} disabled={busy} onClick={() => deleteImport(imp)} className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2 text-rose-400 hover:border-rose-400/40"><Trash2 size={15} /></button>
                         </div>
                       </td>
                     </tr>
@@ -1244,7 +1248,7 @@ export default function App() {
               ).map(i => (
                 <div key={i.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                   <div className="text-sm font-semibold text-white">{i.district} → {i.upazila} → {i.union_name}</div>
-                  <div className="mt-2 text-xs text-slate-400">{tr('ওয়ার্ড', 'Ward')} {i.ward} · {i.polling_center || '—'} · {i.voter_area}</div>
+                  <div className="mt-2 text-xs text-slate-400">{tr('ওয়ার্ড', 'Ward')} {toBengaliDigits(i.ward)} · {i.polling_center || '—'} · {i.voter_area}</div>
                   <div className="mt-3 flex items-center justify-between">
                     <span className={`rounded-full px-2 py-1 text-xs ${i.gender === 'male' ? 'bg-sky-500/15 text-sky-300' : 'bg-pink-500/15 text-pink-300'}`}>{i.gender === 'male' ? tr('পুরুষ', 'Male') : tr('মহিলা', 'Female')}</span>
                     <span className="text-xs text-emerald-400">{i.total_crops} {tr('স্লিপ', 'slips')}</span>
@@ -1264,10 +1268,10 @@ export default function App() {
               <p className="text-sm text-slate-400">{tr('একবার সেভ করা তালিকা দিয়ে একাধিক প্রার্থীর স্লিপ তৈরি করুন', 'Create slips for multiple candidates using one saved voter list')}</p>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর নাম", "Candidate Name")}<input value={candName} onChange={e => setCandName(e.target.value)} placeholder="প্রার্থীর নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর পরিচিতি / পদবী", "Candidate introduction / position")}<input value={candPos} onChange={e => setCandPos(e.target.value)} placeholder="চেয়ারম্যান পদপ্রার্থী" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("নির্বাচনী প্রতীকের নাম", "Election symbol")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder="প্রতীকের নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /><span className="text-[11px] text-emerald-300">{electionDate ? formatBengaliDate(electionDate) : 'তারিখ নির্বাচন করুন'}</span></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর নাম", "Candidate Name")}<input value={candName} onChange={e => setCandName(e.target.value)} placeholder={tr("প্রার্থীর নাম লিখুন", "Enter candidate name")} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর পরিচিতি / পদবী", "Candidate introduction / position")}<input value={candPos} onChange={e => setCandPos(e.target.value)} placeholder={tr("চেয়ারম্যান পদপ্রার্থী", "Candidate for chairman")} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("নির্বাচনী প্রতীকের নাম", "Election symbol")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder={tr("প্রতীকের নাম লিখুন", "Enter symbol name")} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /><span className="text-[11px] text-emerald-300">{electionDate ? formatBengaliDate(electionDate) : tr('তারিখ নির্বাচন করুন', 'Select date')}</span></label>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setPhotoPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রার্থীর ছবি নির্বাচন', 'Select candidate photo')}<br/><span className="text-xs text-emerald-300">{photoPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No photo selected')}</span></button>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setSymbolPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রতীকের ছবি নির্বাচন', 'Select symbol image')}<br/><span className="text-xs text-emerald-300">{symbolPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No image selected')}</span></button>
               <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
@@ -1285,13 +1289,13 @@ export default function App() {
                 </div>
                 {templatePath && (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-3">
-                    <span className="text-xs font-semibold text-slate-200">মাউস দিয়ে নির্বাচন: {selectedLayers.length}টি · Ctrl/Shift + Click দিয়ে একাধিক নির্বাচন</span>
-                    <button type="button" onClick={() => setSelectedLayers(Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[])} className="rounded-lg bg-emerald-600/20 px-3 py-2 text-xs text-emerald-200">সবগুলো নির্বাচন</button>
-                    <button type="button" onClick={() => setSelectedLayers([])} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">নির্বাচন বাতিল</button>
-                    <button type="button" onClick={() => updateSelectedGeometry('scale', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">সব নির্বাচিত ৫% বড়</button>
-                    <button type="button" onClick={() => updateSelectedGeometry('scale', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">সব নির্বাচিত ৫% ছোট</button>
-                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">ডানে-বামে ৫% লম্বা</button>
-                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">ডানে-বামে ৫% ছোট</button>
+                    <span className="text-xs font-semibold text-slate-200">{tr(`মাউস দিয়ে নির্বাচন: ${selectedLayers.length}টি · Ctrl/Shift + Click দিয়ে একাধিক নির্বাচন`, `Mouse selection: ${selectedLayers.length} · Ctrl/Shift + click to select multiple`)}</span>
+                    <button type="button" onClick={() => setSelectedLayers(Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[])} className="rounded-lg bg-emerald-600/20 px-3 py-2 text-xs text-emerald-200">{tr('সবগুলো নির্বাচন', 'Select all')}</button>
+                    <button type="button" onClick={() => setSelectedLayers([])} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">{tr('নির্বাচন বাতিল', 'Clear selection')}</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('scale', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">{tr('সব নির্বাচিত ৫% বড়', 'Enlarge selection by 5%')}</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('scale', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">{tr('সব নির্বাচিত ৫% ছোট', 'Shrink selection by 5%')}</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">{tr('ডানে-বামে ৫% লম্বা', 'Widen selection by 5%')}</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">{tr('ডানে-বামে ৫% ছোট', 'Narrow selection by 5%')}</button>
                   </div>
                 )}
                 {templatePath ? (
@@ -1418,7 +1422,7 @@ export default function App() {
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-2xl font-bold text-white">{tr("সিঙ্গেল ও ব্যাচ PDF জেনারেটর", "Single & Batch PDF Generator")}</h2>
-                <p className="text-sm text-slate-400">একটি তালিকা অথবা একাধিক ওয়ার্ড/কেন্দ্র একসাথে সিলেক্ট করে ব্যাচ PDF তৈরি করুন</p>
+                <p className="text-sm text-slate-400">{tr('একটি তালিকা অথবা একাধিক ওয়ার্ড/কেন্দ্র একসাথে সিলেক্ট করে ব্যাচ PDF তৈরি করুন', 'Select one list or multiple wards/centres to generate batch PDFs.')}</p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300">
                 <Grid2X2 size={14} /> {perPage}-Up Auto Grid
@@ -1429,7 +1433,7 @@ export default function App() {
               <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 md:p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
                 <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('ভোটার তালিকা নির্বাচন', 'Select voter list')}<select value={selImport} onChange={e => selectImport(Number(e.target.value))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">
                   <option value={0}>{tr('সিঙ্গেল তালিকা নির্বাচন করুন...', 'Select a voter list...')}</option>
-                  {imports.map(i => <option key={i.id} value={i.id}>{i.district} / {i.upazila} / {i.union_name} - ওয়ার্ড {i.ward} ({i.polling_center || i.voter_area}) [{i.gender === 'male' ? 'পুরুষ' : 'মহিলা'}]</option>)}
+                  {imports.map(i => <option key={i.id} value={i.id}>{i.district} / {i.upazila} / {i.union_name} - ওয়ার্ড {toBengaliDigits(i.ward)} ({i.polling_center || i.voter_area}) [{i.gender === 'male' ? tr('পুরুষ', 'Male') : tr('মহিলা', 'Female')}]</option>)}
                 </select></label>
                 <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('প্রার্থী নির্বাচন', 'Select candidate')}<select value={selCandidate} onChange={e => setSelCandidate(Number(e.target.value))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">
                   <option value={0}>{tr('প্রার্থী নির্বাচন করুন...', 'Select a candidate...')}</option>
@@ -1454,9 +1458,9 @@ export default function App() {
                 </select></label>
                 <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('পৃষ্ঠার মার্জিন (mm)', 'Page margin (mm)')}<input type="number" min={0} max={25} step={0.5} value={marginMm} onChange={e=>setMarginMm(Math.max(0,Math.min(25,Number(e.target.value))))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
                 <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('স্লিপের মধ্যবর্তী ফাঁকা (mm)', 'Gap between slips (mm)')}<input type="number" min={0} max={15} step={0.5} value={gapMm} onChange={e=>setGapMm(Math.max(0,Math.min(15,Number(e.target.value))))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-                <SuggestionInput label={tr('ভোট কেন্দ্র (সিঙ্গেল PDF)', 'Polling centre (single PDF)')} listId="center-options" value={centerOverride} options={geoOptions.center} onChange={setCenterOverride} placeholder={tr('কেন্দ্র নির্বাচন বা লিখুন', 'Choose or enter polling centre')} />
-                <SuggestionInput label={tr('ভোটার এলাকা (সিঙ্গেল PDF)', 'Voter area (single PDF)')} listId="area-options" value={areaOverride} options={geoOptions.area} onChange={setAreaOverride} placeholder={tr('এলাকা নির্বাচন বা লিখুন', 'Choose or enter voter area')} />
-                <SuggestionInput label={tr('ওয়ার্ড নং (সিঙ্গেল PDF)', 'Ward no (single PDF)')} listId="ward-options" value={wardOverride} options={geoOptions.ward} onChange={setWardOverride} placeholder={tr('ওয়ার্ড নির্বাচন বা লিখুন', 'Choose or enter ward')} />
+                <SuggestionInput tr={tr} label={tr('ভোট কেন্দ্র (সিঙ্গেল PDF)', 'Polling centre (single PDF)')} listId="center-options" value={centerOverride} options={geoOptions.center} onChange={setCenterOverride} placeholder={tr('কেন্দ্র নির্বাচন বা লিখুন', 'Choose or enter polling centre')} />
+                <SuggestionInput tr={tr} label={tr('ভোটার এলাকা (সিঙ্গেল PDF)', 'Voter area (single PDF)')} listId="area-options" value={areaOverride} options={geoOptions.area} onChange={setAreaOverride} placeholder={tr('এলাকা নির্বাচন বা লিখুন', 'Choose or enter voter area')} />
+                <SuggestionInput tr={tr} label={tr('ওয়ার্ড নং (সিঙ্গেল PDF)', 'Ward no (single PDF)')} listId="ward-options" value={wardOverride} options={geoOptions.ward} onChange={value => setWardOverride(toBengaliDigits(value))} placeholder={tr('ওয়ার্ড নির্বাচন বা লিখুন', 'Choose or enter ward')} />
                 <div className="md:col-span-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-3 text-xs text-emerald-200">
                   সিঙ্গেল PDF-তে কেন্দ্র, ভোটার এলাকা ও ওয়ার্ড সম্পাদনা করা যাবে। ব্যাচ PDF-তে প্রতিটি তালিকার নিজস্ব সংরক্ষিত তথ্য ব্যবহার হবে।
                 </div>
@@ -1514,19 +1518,19 @@ export default function App() {
                   ) : (
                     <div className="mt-3 rounded-lg bg-white text-slate-900 border border-slate-700 p-3 min-h-28">
                       <div className="text-[9px] text-slate-500 border-b border-slate-200 pb-1">ভোটার স্লিপ নমুনা · লাইভ প্রিভিউ</div>
-                      <div className="font-bold text-sm mt-2">{selectedCandObj?.name || 'প্রার্থীর নাম'}</div>
-                      <div className="text-[10px]">{selectedCandObj?.position || 'পদবী'} · {selectedCandObj?.symbol_name || 'নির্বাচনী প্রতীক'}</div>
-                      <div className="border-t border-slate-200 mt-2 pt-1 text-[9px]">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} · ওয়ার্ড ${selectedImpObj.ward}` : 'জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড'}</div>
-                      <div className="text-[9px]">ভোট কেন্দ্র: {centerOverride || '—'}</div>
-                      <div className="text-[9px]">ভোটার এলাকা: {areaOverride || '—'}</div>
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 text-[9px] text-left"><div className="min-w-0">ভোট গ্রহণের তারিখ: {selectedCandObj?.election_date ? formatBengaliDate(selectedCandObj.election_date) : '—'}</div><div className="whitespace-nowrap">ওয়ার্ড নং: {wardOverride || '—'}</div></div>
+                      <div className="font-bold text-sm mt-2">{selectedCandObj?.name || tr('প্রার্থীর নাম', 'Candidate name')}</div>
+                      <div className="text-[10px]">{selectedCandObj?.position || tr('পদবী', 'Position')} · {selectedCandObj?.symbol_name || tr('নির্বাচনী প্রতীক', 'Election symbol')}</div>
+                      <div className="border-t border-slate-200 mt-2 pt-1 text-[9px]">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} · ওয়ার্ড ${toBengaliDigits(selectedImpObj.ward)}` : 'জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড'}</div>
+                      <div className="text-[9px]">{tr('ভোট কেন্দ্র', 'Polling centre')}: {centerOverride || '—'}</div>
+                      <div className="text-[9px]">{tr('ভোটার এলাকা', 'Voter area')}: {areaOverride || '—'}</div>
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 text-[9px] text-left"><div className="min-w-0">{tr('ভোট গ্রহণের তারিখ', 'Election date')}: {selectedCandObj?.election_date ? formatBengaliDate(selectedCandObj.election_date) : '—'}</div><div className="whitespace-nowrap">{tr('ওয়ার্ড নং', 'Ward no.')}: {toBengaliDigits(wardOverride) || '—'}</div></div>
                       <div className="mt-2 border border-dashed border-slate-400 p-2 text-[9px]">মূল ভোটার তথ্যের ক্রপ এই অংশে থাকবে</div>
                     </div>
                   )}
                 </div>
                 <div className="mt-4 text-xs text-slate-400 space-y-1">
-                  <div>প্রার্থী: <span className="text-slate-200">{selectedCandObj?.name || '—'}</span></div>
-                  <div>তালিকা: <span className="text-slate-200">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} W${selectedImpObj.ward}` : '—'}</span></div>
+                  <div>{tr('প্রার্থী', 'Candidate')}: <span className="text-slate-200">{selectedCandObj?.name || '—'}</span></div>
+                  <div>{tr('তালিকা', 'List')}: <span className="text-slate-200">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} W${toBengaliDigits(selectedImpObj.ward)}` : '—'}</span></div>
                 </div>
               </div>
             </div>
@@ -1554,7 +1558,7 @@ export default function App() {
                       }`}
                     >
                       {checked ? <CheckSquare size={15} className="text-amber-400 shrink-0" /> : <Square size={15} className="text-slate-500 shrink-0" />}
-                      <span className="truncate">{imp.district} / {imp.upazila} / {imp.union_name} · W{imp.ward} · {imp.polling_center || imp.voter_area} ({imp.gender === 'male' ? 'পুরুষ' : 'মহিলা'})</span>
+                      <span className="truncate">{imp.district} / {imp.upazila} / {imp.union_name} · W{toBengaliDigits(imp.ward)} · {imp.polling_center || imp.voter_area} ({imp.gender === 'male' ? tr('পুরুষ', 'Male') : tr('মহিলা', 'Female')})</span>
                     </button>
                   );
                 })}

@@ -18,6 +18,7 @@ from reportlab.lib.pagesizes import A4, legal, letter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from .digits import bengali_digits
 from .db import get_conn, get_setting
 from .layout import compute_auto_grid
 from .layout import compute_cut_stack_print_indices
@@ -466,7 +467,7 @@ def generate_slips_pdf(
     
             # None means use the saved list value; an explicit string (including
             # an empty string) is the current UI override and must win.
-            ward_text = _normalize_pdf_text(imp["ward"] if ward_override is None else ward_override)
+            ward_text = bengali_digits(_normalize_pdf_text(imp["ward"] if ward_override is None else ward_override))
             area_text = _normalize_pdf_text(imp["voter_area"] if voter_area_override is None else voter_area_override)
             center_text = _normalize_pdf_text((imp["polling_center"] or "") if polling_center is None else polling_center)
             election_date_text = _format_bangla_date(

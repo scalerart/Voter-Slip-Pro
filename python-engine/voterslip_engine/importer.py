@@ -15,6 +15,7 @@ import fitz
 from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageDraw
 
 from .db import APP_DIR, CROPS_DIR, compute_file_hash, get_conn, get_setting
+from .digits import bengali_digits
 
 INSERT_BATCH_SIZE = 500
 
@@ -456,7 +457,7 @@ def import_voter_pdf(
     district = _clean(district, "জেলা")
     upazila = _clean(upazila, "উপজেলা")
     union_name = _clean(union_name, "ইউনিয়ন")
-    ward = _clean(ward, "ওয়ার্ড")
+    ward = bengali_digits(_clean(ward, "ওয়ার্ড"))
     polling_center = _clean(polling_center, "ভোটকেন্দ্র", required=False)
     voter_area = _clean(voter_area, "ভোটার এলাকা")
     gender = str(gender or "").strip().lower()
@@ -496,7 +497,7 @@ def import_voter_pdf(
 
     storage_root = Path(get_setting("storage_root", str(Path(APP_DIR) / "data"))).expanduser()
     gender_bn = "পুরুষ" if gender == "male" else "মহিলা"
-    ward_bn_digits = str(ward).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+    ward_bn_digits = bengali_digits(ward)
     ward_segment = "ওয়ার্ড-" + safe_segment(ward_bn_digits)
     record_dir = (storage_root / safe_segment(district) / safe_segment(upazila) /
                   safe_segment(union_name) / ward_segment /
