@@ -467,9 +467,11 @@ def handle_request(method: str, params: dict):
             output_dir=params["output_dir"],
             per_page=int(params.get("per_page", 4)),
             page_size_name=params.get("page_size", "A4"),
-            polling_center_override=params.get("polling_center"),
-            voter_area_override=params.get("voter_area"),
-            ward_override=params.get("ward"),
+            # Batch mode is deliberately bound to each import's own metadata.
+            # Single-PDF editor overrides must never leak across selected imports.
+            polling_center_override=None,
+            voter_area_override=None,
+            ward_override=None,
             margin_mm=float(params.get("margin_mm", 5.0)),
             gap_mm=float(params.get("gap_mm", 2.0)),
             orientation=params.get("orientation", "auto"),

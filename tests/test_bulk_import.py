@@ -23,14 +23,17 @@ class BulkImportMetadataTests(unittest.TestCase):
         self.assertEqual(got['ward'], '7')
         self.assertEqual(got['gender'], 'male')
 
-    def test_extracts_bengali_election_date_from_first_page(self):
-        text = "জেলা: লক্ষ্মীপুর\nউপজেলা: রায়পুর\nইউনিয়ন: সোনাপুর\nওয়ার্ড নং: ০৭\nলিঙ্গ: পুরুষ ভোটার\nভোট গ্রহণের তারিখ: ১৫/০২/২০২৭"
-        got = parse_first_page_metadata(text)
-        self.assertEqual(got.get("election_date"), "2027-02-15")
-
     def test_missing_gender_is_not_guessed(self):
         got = parse_first_page_metadata('জেলা: লক্ষ্মীপুর\nউপজেলা: রায়পুর\nইউনিয়ন: সোনাপুর\nওয়ার্ড নং: ৭')
         self.assertNotIn('gender', got)
+
+    def test_explicit_gender_title_wins_over_both_gender_totals(self):
+        text = 'ভোটার তালিকা - (পুরুষ)\nপুরুষ ভোটার: ১২৩\nমহিলা ভোটার: ১৩৪'
+        self.assertEqual(parse_first_page_metadata(text).get('gender'), 'male')
+
+    def test_both_gender_counts_without_list_title_are_ambiguous(self):
+        text = 'পুরুষ ভোটার: ১২৩\nমহিলা ভোটার: ১৩৪'
+        self.assertNotIn('gender', parse_first_page_metadata(text))
 
 if __name__ == '__main__':
     unittest.main()

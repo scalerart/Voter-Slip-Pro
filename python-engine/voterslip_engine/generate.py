@@ -470,7 +470,7 @@ def generate_slips_pdf(
             area_text = _normalize_pdf_text(imp["voter_area"] if voter_area_override is None else voter_area_override)
             center_text = _normalize_pdf_text((imp["polling_center"] or "") if polling_center is None else polling_center)
             election_date_text = _format_bangla_date(
-                (imp["election_date"] or cand["election_date"]) if "election_date" in imp.keys() else cand["election_date"]
+                cand["election_date"] if "election_date" in cand.keys() else ""
             )
             metadata_asset_paths = {}
             metadata_asset_heights = {}
@@ -745,16 +745,15 @@ def generate_batch_pdfs(
             if not imp:
                 failed.append({"import_id": imp_id, "error": "ইম্পোর্ট রেকর্ড পাওয়া যায়নি"})
                 continue
-            gender_bn = "পুরুষ" if imp["gender"] == "male" else "মহিলা"
+            gender_bn = "Male" if imp["gender"] == "male" else "Female"
             center_part = f"_{_safe_filename(imp['polling_center'])}" if imp["polling_center"] else ""
             mode_label = "CutStack" if print_mode == "cut_stack" else "Normal"
-            ward_bn = str(imp["ward"] or "").translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
-            fname = f"{_safe_filename(imp['district'])}_{_safe_filename(imp['upazila'])}_{_safe_filename(imp['union_name'])}_ওয়ার্ড-{_safe_filename(ward_bn)}_{_safe_filename(imp['voter_area'])}_{_safe_filename(imp['polling_center'] or 'কেন্দ্র-অনির্ধারিত')}_{gender_bn}_I{imp_id}_{cand_slug}_{per_page}up_{mode_label}.pdf"
+            fname = f"{cand_slug}_{_safe_filename(imp['district'])}_{_safe_filename(imp['upazila'])}_{_safe_filename(imp['union_name'])}_W{_safe_filename(imp['ward'])}{center_part}_{_safe_filename(imp['voter_area'])}_{gender_bn}_I{imp_id}_{per_page}up_{mode_label}.pdf"
             out_path = os.path.join(output_dir, fname)
             effective_center = (imp["polling_center"] or "") if polling_center_override is None else polling_center_override
-            jobs.append((int(imp_id), out_path))
+            jobs.append((int(imp_id), out_path, effective_center))
 
-    for imp_id, out_path in jobs:
+    for imp_id, out_path, center_val in jobs:
         try:
             res = generate_slips_pdf(
                 import_id=imp_id,
@@ -762,9 +761,9 @@ def generate_batch_pdfs(
                 output_path=out_path,
                 per_page=per_page,
                 page_size_name=page_size_name,
-                polling_center=None,
-                voter_area_override=None,
-                ward_override=None,
+                polling_center=center_val,
+                voter_area_override=voter_area_override,
+                ward_override=ward_override,
                 margin_mm=margin_mm,
                 gap_mm=gap_mm,
                 orientation=orientation,

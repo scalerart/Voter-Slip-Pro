@@ -28,6 +28,18 @@ class CandidateRpcTests(unittest.TestCase):
                 self.assertEqual(result[0]["symbol_name"], "নৌকা")
 
 
+    def test_batch_rpc_does_not_apply_single_pdf_metadata_overrides(self):
+        with patch.object(rpc, "generate_batch_pdfs", return_value={"files_generated": 2}) as mocked:
+            result = rpc.handle_request("generate_batch_pdfs", {
+                "import_ids": [1, 2], "candidate_id": 3, "output_dir": "out",
+                "polling_center": "একটি নির্বাচিত কেন্দ্র", "voter_area": "একটি এলাকা", "ward": "৭"
+            })
+        self.assertEqual(result["files_generated"], 2)
+        kwargs = mocked.call_args.kwargs
+        self.assertIsNone(kwargs["polling_center_override"])
+        self.assertIsNone(kwargs["voter_area_override"])
+        self.assertIsNone(kwargs["ward_override"])
+
     def test_word_export_runs_idempotent_extraction_and_does_not_require_manual_verification(self):
         calls = []
         expected = {"output_path": "out.docx", "total_voters": 869,

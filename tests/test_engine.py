@@ -736,7 +736,7 @@ class EngineValidationTests(unittest.TestCase):
                     })
                 self.assertTrue(edited["updated"])
 
-    def test_batch_generation_uses_each_import_record_without_shared_overrides(self):
+    def test_batch_generation_forwards_current_metadata_to_single_export(self):
         import sqlite3
         from unittest.mock import patch
         from voterslip_engine import generate as generate_module
@@ -756,12 +756,45 @@ class EngineValidationTests(unittest.TestCase):
                 result = generate_batch_pdfs([1], 1, directory, per_page=4)
             self.assertEqual(result["files_generated"], 1)
             kwargs = mocked.call_args.kwargs
-            self.assertIsNone(kwargs["polling_center"])
+            self.assertEqual(kwargs["polling_center"], "চরবগা সরকারি প্রাথমিক বিদ্যালয়")
             self.assertIsNone(kwargs["voter_area_override"])
             self.assertIsNone(kwargs["ward_override"])
             conn.close()
 
-    def test_batch_generation_ignores_shared_metadata_overrides_to_prevent_cross_file_bleed(self):
+    def test_batch_generation_keeps_metadata_isolated_for_each_import(self):
+        import sqlite3
+        from unittest.mock import patch
+        from voterslip_engine import generate as generate_module
+        with tempfile.TemporaryDirectory() as directory:
+            conn = sqlite3.connect(":memory:")
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE candidates (id INTEGER PRIMARY KEY, name TEXT);
+                CREATE TABLE imports (id INTEGER PRIMARY KEY, gender TEXT, district TEXT,
+                    upazila TEXT, union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT);
+                CREATE TABLE export_jobs (id INTEGER PRIMARY KEY, candidate_id INTEGER,
+                    candidate_name TEXT, template_name TEXT, output_path TEXT,
+                    total_slips INTEGER, total_pages INTEGER, print_mode TEXT);
+                INSERT INTO candidates VALUES (1, 'প্রার্থী');
+                INSERT INTO imports VALUES (1, 'male', 'লক্ষ্মীপুর', 'রায়পুর', 'সোনাপুর',
+                    '৭', 'কেন্দ্র-এক', 'এলাকা-এক');
+                INSERT INTO imports VALUES (2, 'female', 'লক্ষ্মীপুর', 'রায়পুর', 'চরবগা',
+                    '৮', 'কেন্দ্র-দুই', 'এলাকা-দুই');
+            """)
+            with patch.object(generate_module, "get_conn", return_value=conn), \
+                    patch.object(generate_module, "generate_slips_pdf", return_value={"total_slips": 1}) as mocked:
+                result = generate_batch_pdfs([1, 2], 1, directory, per_page=4)
+            self.assertEqual(result["files_generated"], 2)
+            self.assertEqual(mocked.call_count, 2)
+            calls = [call.kwargs for call in mocked.call_args_list]
+            self.assertEqual([call["polling_center"] for call in calls], ["কেন্দ্র-এক", "কেন্দ্র-দুই"])
+            self.assertTrue(all(call["voter_area_override"] is None for call in calls))
+            self.assertTrue(all(call["ward_override"] is None for call in calls))
+            self.assertIn("এলাকা-এক", calls[0]["output_path"])
+            self.assertIn("এলাকা-দুই", calls[1]["output_path"])
+            conn.close()
+
+    def test_batch_generation_preserves_explicit_metadata_override(self):
         import sqlite3
         from unittest.mock import patch
         from voterslip_engine import generate as generate_module
@@ -782,9 +815,9 @@ class EngineValidationTests(unittest.TestCase):
                     polling_center_override="চরবগা সরকারি প্রাথমিক বিদ্যালয়",
                     voter_area_override="চর বগা", ward_override="৭")
             kwargs = mocked.call_args.kwargs
-            self.assertIsNone(kwargs["polling_center"])
-            self.assertIsNone(kwargs["voter_area_override"])
-            self.assertIsNone(kwargs["ward_override"])
+            self.assertEqual(kwargs["polling_center"], "চরবগা সরকারি প্রাথমিক বিদ্যালয়")
+            self.assertEqual(kwargs["voter_area_override"], "চর বগা")
+            self.assertEqual(kwargs["ward_override"], "৭")
             conn.close()
 
 

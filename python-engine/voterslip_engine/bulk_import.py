@@ -81,11 +81,29 @@ def parse_first_page_metadata(text: str) -> dict:
     if ward_match:
         found['ward'] = ward_match.group(1).translate(_BN_DIGITS)
 
-    low = normalized.lower()
-    if re.search(r'মহিলা|নারী\s*ভোটার|female', low):
-        found['gender'] = 'female'
-    elif re.search(r'পুরুষ|male\s*voter', low):
-        found['gender'] = 'male'
+    # Gender must come from the list's explicit title/label, not from voter
+    # totals: EC cover pages commonly mention both male and female counts.
+    gender_value = _label_value(normalized, r'\b(?:লিঙ্গ|gender)\b')
+    if gender_value:
+        gender_value_low = gender_value.lower()
+        if re.search(r'মহিলা|নারী|female', gender_value_low):
+            found['gender'] = 'female'
+        elif re.search(r'পুরুষ|male', gender_value_low):
+            found['gender'] = 'male'
+    if 'gender' not in found:
+        # Prefer the explicit cover title, e.g. "ভোটার তালিকা - (পুরুষ)".
+        title_match = re.search(
+            r'(?im)^\s*(?:ভোটার\s*তালিকা|electoral\s*roll)[^\r\n]{0,60}?(পুরুষ|মহিলা|নারী|male|female)',
+            normalized)
+        if title_match:
+            token = title_match.group(1).lower()
+            found['gender'] = 'female' if token in {'মহিলা', 'নারী', 'female'} else 'male'
+    if 'gender' not in found:
+        # Accept a gender-only phrase only when the opposite gender is absent.
+        has_female = bool(re.search(r'মহিলা|নারী\s*ভোটার|female\s*voter', normalized, re.I))
+        has_male = bool(re.search(r'পুরুষ\s*ভোটার|male\s*voter', normalized, re.I))
+        if has_female != has_male:
+            found['gender'] = 'female' if has_female else 'male'
 
     area = _label_value(normalized, r'ভোটার\s*এলাকা|voter\s*area',
         r'\s+(?:সর্বমোট|ভোটার\s*এলাকার\s*নম্বর|মোট\s*পুরুষ)')
@@ -95,17 +113,6 @@ def parse_first_page_metadata(text: str) -> dict:
         r'ভোট\s*কেন্দ্র|ভোটকেন্দ্র|কেন্দ্রের\s*নাম|polling\s*cent(?:er|re)')
     if center:
         found['polling_center'] = center
-    date_value = _label_value(normalized, r'(?:ভোট\s*গ্রহণের\s*তারিখ|নির্বাচনের\s*তারিখ|ভোটের\s*তারিখ|election\s*date|polling\s*date)')
-    if date_value:
-        date_value = date_value.translate(_BN_DIGITS)
-        date_match = re.search(r'(\d{1,2})[./-](\d{1,2})[./-](\d{4})', date_value)
-        iso_match = re.search(r'(\d{4})[./-](\d{1,2})[./-](\d{1,2})', date_value)
-        if date_match:
-            day, month, year = map(int, date_match.groups())
-            if 1 <= day <= 31 and 1 <= month <= 12: found['election_date'] = f'{year:04d}-{month:02d}-{day:02d}'
-        elif iso_match:
-            year, month, day = map(int, iso_match.groups())
-            if 1 <= day <= 31 and 1 <= month <= 12: found['election_date'] = f'{year:04d}-{month:02d}-{day:02d}'
     return {key: val for key, val in found.items() if val}
 
 def _ocr_first_page(doc: fitz.Document, page_index: int = 0) -> tuple[str, str]:
@@ -205,22 +212,20 @@ def bulk_import_folder(folder_path: str, skip_first_page: bool = True, dpi: int 
                 report['items'].append(item); continue
             first_text, method = _read_first_page_text(path)
             meta = parse_first_page_metadata(first_text)
-            required = ('district', 'upazila', 'union_name', 'ward', 'gender', 'polling_center', 'voter_area')
+            required = ('district', 'upazila', 'union_name', 'ward', 'gender')
             missing = [key for key in required if not meta.get(key)]
             if missing:
                 report['skipped'] += 1
                 item.update(status='needs_metadata', missing=missing, detection=method,
                             message='প্রথম পাতায় প্রয়োজনীয় পরিচয় স্পষ্টভাবে শনাক্ত হয়নি; ভুল শ্রেণিবিন্যাস এড়াতে বাদ')
                 report['items'].append(item); continue
-            # Never substitute a neighbouring/geographic field for a missing voter area.
-            # The file remains reviewable instead of silently receiving incorrect metadata.
-            area = meta['voter_area']
+            # Voter area is optional in the schema but required by legacy import validation.
+            area = meta.get('voter_area') or meta['union_name']
             result = import_voter_pdf(
                 file_path=str(path), district=meta['district'], upazila=meta['upazila'],
                 union_name=meta['union_name'], ward=meta['ward'],
                 polling_center=meta.get('polling_center', ''), voter_area=area,
-                gender=meta['gender'], election_date=meta.get('election_date', ''),
-                cols=0, rows=0, skip_first_page=skip_first_page, dpi=dpi)
+                gender=meta['gender'], cols=0, rows=0, skip_first_page=skip_first_page, dpi=dpi)
             if result.get('duplicate'):
                 report['duplicates'] += 1
                 item.update(status='duplicate', message=result.get('message', 'আগেই ইম্পোর্ট করা হয়েছে'))
@@ -228,8 +233,7 @@ def bulk_import_folder(folder_path: str, skip_first_page: bool = True, dpi: int 
                 report['imported'] += 1
                 item.update(status='imported', import_id=result.get('import_id'),
                     district=meta['district'], upazila=meta['upazila'], union=meta['union_name'],
-                    ward=meta['ward'], gender=meta['gender'], election_date=meta.get('election_date', ''),
-                    polling_center=meta.get('polling_center', ''), voter_area=area, detection=method,
+                    ward=meta['ward'], gender=meta['gender'], detection=method,
                     total_crops=result.get('total_crops', 0))
         except Exception as exc:
             report['failed'] += 1
