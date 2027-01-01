@@ -1,6 +1,5 @@
 appId: com.voterslip.pro
 productName: VoterSlip Pro
-publisherName: ABDUL KADIR
 directories:
   output: dist-installer
 files:
