@@ -12,7 +12,7 @@ from .db import (
 )
 from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples, preview_voter_crop
 from .generate import generate_slips_pdf, generate_batch_pdfs
-from .house_word import extract_records as extract_house_records, get_records as get_house_records, save_record as save_house_record, export_house_word
+from .house_word import extract_records as extract_house_records, get_records as get_house_records, get_record_source as get_house_record_source, save_record as save_house_record, export_house_word
 from .bulk_import import bulk_import_folder
 from .digits import bengali_digits
 
@@ -31,21 +31,24 @@ def handle_request(method: str, params: dict):
         return extract_house_records(params.get("import_ids", []), force=bool(params.get("force", False)), after_crop_id=int(params.get("after_crop_id", 0)), batch_size=int(params.get("batch_size", 120)))
 
     if method == "get_house_voters":
-        return get_house_records(params.get("import_ids"))
+        return get_house_records(params.get("import_ids"), include_raw_text=bool(params.get("include_raw_text", False)))
+
+    if method == "get_house_voter_source":
+        return get_house_record_source(int(params.get("id", 0)))
 
     if method == "save_house_voter":
         return save_house_record(params)
 
     if method == "export_house_word":
-        # Ensure every selected crop has an extraction record before exporting.
-        # This is idempotent: existing crop records are skipped, missing records
-        # are extracted in batches. Crucially, no human/manual Verified flag is
-        # required for Word export; warnings are reported in the document.
+        # The UI performs extraction through bounded, progress-reporting RPC
+        # calls before invoking Word export. Avoid repeating a full 50k-row
+        # extraction scan inside this single export request. Legacy callers
+        # retain the safe auto-extraction path unless they confirm completion.
         selected_ids = params.get("import_ids") or []
-        if selected_ids:
+        if selected_ids and not bool(params.get("extraction_complete", False)):
             cursor = 0
             while True:
-                extraction = extract_house_records(selected_ids, force=False, after_crop_id=cursor, batch_size=120)
+                extraction = extract_house_records(selected_ids, force=False, after_crop_id=cursor, batch_size=30)
                 if not extraction.get("has_more"):
                     break
                 next_cursor = int(extraction.get("last_crop_id", cursor))

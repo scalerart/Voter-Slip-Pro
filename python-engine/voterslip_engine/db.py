@@ -140,6 +140,7 @@ def init_db():
                 FOREIGN KEY (import_id) REFERENCES imports(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_house_voters_import ON house_voters(import_id);
+            CREATE INDEX IF NOT EXISTS idx_house_voters_import_serial ON house_voters(import_id, serial);
             CREATE INDEX IF NOT EXISTS idx_house_voters_house ON house_voters(house_name);
             CREATE INDEX IF NOT EXISTS idx_house_voters_verified ON house_voters(verified);
             CREATE TABLE IF NOT EXISTS page_ocr_cache (

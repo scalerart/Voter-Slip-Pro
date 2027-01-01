@@ -165,6 +165,8 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const [page, setPage] = useState(0);
   const pageSize = 30;
   const [loadingRecords, setLoadingRecords] = useState(false);
+  const [rawTextById, setRawTextById] = useState<Record<number, string>>({});
+  const [rawTextLoading, setRawTextLoading] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     if (imports.length && selected.length === 0) setSelected(imports.map(item => item.id));
@@ -173,7 +175,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const loadRecords = async () => {
     setLoadingRecords(true);
     try {
-      const rows = await window.api.rpc('get_house_voters', { import_ids: scopedIds });
+      const rows = await window.api.rpc('get_house_voters', { import_ids: scopedIds, include_raw_text: false });
       setRecords(rows || []);
       setPage(0);
     } catch (error: any) {
@@ -224,7 +226,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       do {
         batchNo += 1;
         result = await window.api.rpc('extract_house_voters', {
-          import_ids: scopedIds, force: firstBatch && force, after_crop_id: cursor, batch_size: 120
+          import_ids: scopedIds, force: firstBatch && force, after_crop_id: cursor, batch_size: 30
         });
         firstBatch = false;
         cursor = Number(result.last_crop_id || cursor);
@@ -253,9 +255,31 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     if (!output) return;
     setBusy(true);
     try {
-      const result = await window.api.rpc('export_house_word', { output_path: output, import_ids: scopedIds });
-      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। হাতে Verified করা লাগেনি। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.` , filePath: result.output_path });
+      // Keep extraction in separate bounded RPC calls. Previously the backend
+      // performed every extraction batch inside the single Word-export RPC,
+      // which could exceed the Electron request timeout on large voter lists.
+      let cursor = 0;
+      let batchNo = 0;
+      let extraction: any = null;
+      let totalProcessed = 0;
+      do {
+        batchNo += 1;
+        const previousCursor = cursor;
+        extraction = await window.api.rpc('extract_house_voters', {
+          import_ids: scopedIds, force: false, after_crop_id: cursor, batch_size: 30
+        });
+        cursor = Number(extraction.last_crop_id || cursor);
+        if (extraction.has_more && cursor <= previousCursor) {
+          throw new Error('তথ্য সংগ্রহের অগ্রগতি থেমে গেছে; আবার চেষ্টা করুন।');
+        }
+        totalProcessed += Number(extraction.processed || 0);
+        setStatus({ type: 'ok', text: `Word প্রস্তুতি: ধাপ ${batchNo}, ${totalProcessed}টি রেকর্ড পরীক্ষা হয়েছে...` });
+      } while (extraction?.has_more);
+      setStatus({ type: 'ok', text: 'তথ্য সংগ্রহ সম্পন্ন। Word ফাইল তৈরি হচ্ছে...' });
+      const result = await window.api.rpc('export_house_word', { output_path: output, import_ids: scopedIds, extraction_complete: true });
+      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.`, filePath: result.output_path });
       await window.api.openInFolder(result.output_path);
+      await loadRecords();
     } catch (error: any) {
       setStatus({ type: 'err', text: tr('Word Export হয়নি: ', 'Word export failed: ') + error.message });
     } finally {
@@ -313,7 +337,15 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
             {fields.map(([key,label])=><label key={key} className="flex flex-col gap-1 text-[11px] text-slate-400">{label}<input value={row[key] || ''} onChange={e=>patchRecord(row.id,key,e.target.value)} className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"/></label>)}
           </div>
-          <details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">{tr('মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন', 'View raw text from source PDF')}</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{row.raw_text || tr('PDF Text Layer / OCR text পাওয়া যায়নি। মূল PDF দেখে তথ্য পূরণ করুন।', 'No PDF text layer or OCR text was found. Check the source PDF and enter the data manually.')}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>{tr('মূল PDF ফাইল দেখুন', 'Open source PDF')}</button></details>
+          <details className="mt-2 text-xs text-slate-400" onToggle={(event:any)=>{
+            if (event.currentTarget.open && rawTextById[row.id] === undefined && !rawTextLoading[row.id]) {
+              setRawTextLoading(prev=>({...prev,[row.id]:true}));
+              window.api.rpc('get_house_voter_source', { id: row.id })
+                .then((source:any)=>setRawTextById(prev=>({...prev,[row.id]:source.raw_text || ''})))
+                .catch((error:any)=>setRawTextById(prev=>({...prev,[row.id]:`কাঁচা লেখা লোড হয়নি: ${error.message}`})))
+                .finally(()=>setRawTextLoading(prev=>({...prev,[row.id]:false})));
+            }
+          }}><summary className="cursor-pointer">{tr('মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন', 'View raw text from source PDF')}</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{rawTextLoading[row.id] ? 'লোড হচ্ছে...' : (rawTextById[row.id] ?? tr('খুললে কাঁচা লেখা লোড হবে।', 'Raw source text loads when opened.'))}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>{tr('মূল PDF ফাইল দেখুন', 'Open source PDF')}</button></details>
           <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{tr('সংশোধিত তথ্য সংরক্ষণ', 'Save corrected data')}</button></div>
         </div>)}
         <div className="flex items-center justify-between text-xs text-slate-400"><span>{filtered.length}টি রেকর্ড · পৃষ্ঠা {page+1}/{pageCount}</span><div className="flex gap-2"><button disabled={page===0} onClick={()=>setPage(v=>Math.max(0,v-1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">আগের</button><button disabled={page+1>=pageCount} onClick={()=>setPage(v=>Math.min(pageCount-1,v+1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">পরের</button></div></div>

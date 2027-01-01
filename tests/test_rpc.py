@@ -56,10 +56,19 @@ class CandidateRpcTests(unittest.TestCase):
             result = rpc.handle_request("export_house_word", {
                 "output_path": "out.docx", "import_ids": [4, 5]
             })
-        self.assertEqual(calls, [("extract", [4, 5], False, 0, 120), ("export", "out.docx", [4, 5])])
+        self.assertEqual(calls, [("extract", [4, 5], False, 0, 30), ("export", "out.docx", [4, 5])])
         self.assertEqual(result["total_voters"], 869)
         self.assertEqual(result["needs_attention"], 869)
         self.assertFalse(result["manual_verification_required"])
+
+    def test_word_export_skips_duplicate_scan_when_ui_confirms_extraction_complete(self):
+        with patch.object(rpc, "extract_house_records") as mocked_extract, \
+             patch.object(rpc, "export_house_word", return_value={"output_path": "out.docx"}) as mocked_export:
+            rpc.handle_request("export_house_word", {
+                "output_path": "out.docx", "import_ids": [7], "extraction_complete": True
+            })
+        mocked_extract.assert_not_called()
+        mocked_export.assert_called_once_with("out.docx", [7])
 
     def test_word_export_extracts_all_chunks_before_export(self):
         calls = []
@@ -73,7 +82,7 @@ class CandidateRpcTests(unittest.TestCase):
         with patch.object(rpc, "extract_house_records", side_effect=fake_extract), \
              patch.object(rpc, "export_house_word", return_value={"output_path": "out.docx"}):
             rpc.handle_request("export_house_word", {"output_path": "out.docx", "import_ids": [7]})
-        self.assertEqual(calls, [(0, 120), (120, 120)])
+        self.assertEqual(calls, [(0, 30), (120, 30)])
 
     def test_get_candidates_returns_empty_list_when_no_profiles(self):
         with tempfile.TemporaryDirectory() as directory:

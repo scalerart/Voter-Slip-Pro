@@ -138,10 +138,27 @@ def _house_names_match(left: str, right: str) -> bool:
     return False
 
 
-def _group_house_records(records: list[dict]) -> dict:
-    """Group spelling variants under one canonical house, preserving numbered homes."""
+def _house_match_block(value: str) -> str:
+    """Return a conservative blocking key for fuzzy household matching."""
+    ignored = {"বাড়ি", "বাড়ী", "বাড়ি", "বাড়ী", "ঘর", "হোল্ডিং",
+               "মোঃ", "মো", "মোসাঃ", "মোসাম্মৎ", "হাজী", "জনাব"}
+    tokens = [w for w in re.findall(r"[\u0980-\u09FF]+", _clean(value)) if w not in ignored]
+    # _house_names_match also requires the first meaningful token to agree
+    # closely. Blocking on its first two characters avoids comparing every
+    # new household with every earlier household (quadratic behavior).
+    return tokens[0][:2] if tokens else ""
+
+
+def _group_house_records(records: list[dict]) -> list:
+    """Group spelling variants under one canonical house, preserving numbered homes.
+
+    Fuzzy comparisons are restricted to a locality + first-token block. This
+    changes the common grouping path from O(houses^2) to near-linear behavior.
+    """
     groups: dict[tuple, list] = {}
     labels: dict[tuple, str] = {}
+    exact_names: dict[tuple, tuple] = {}
+    fuzzy_blocks: dict[tuple, list] = defaultdict(list)
     # Stable source order makes canonical naming deterministic across runs.
     for record in records:
         locality = tuple(_clean(record.get(k, "")) for k in ("district", "upazila", "union_name", "ward"))
@@ -152,14 +169,20 @@ def _group_house_records(records: list[dict]) -> dict:
             key = (*locality, "number", number)
             label = f"বাড়ি নং {number.translate(EN_TO_BN)}"
         elif house:
-            key = None
-            for candidate, canonical in labels.items():
-                if candidate[:4] == locality and candidate[4] == "name" and _house_names_match(house, canonical):
-                    key = candidate
-                    break
+            normalized = _normalize_house_name(house)
+            exact_key = (*locality, normalized)
+            key = exact_names.get(exact_key)
             if key is None:
-                key = (*locality, "name", _normalize_house_name(house))
+                block = (*locality, _house_match_block(house))
+                for candidate in fuzzy_blocks[block]:
+                    if _house_names_match(house, labels[candidate]):
+                        key = candidate
+                        break
+            if key is None:
+                key = (*locality, "name", normalized)
                 labels[key] = house
+                fuzzy_blocks[(*locality, _house_match_block(house))].append(key)
+            exact_names[exact_key] = key
             label = labels[key]
         else:
             # Unknown-house voters must not be silently merged into one household.
@@ -481,15 +504,29 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
             conn.execute(f"DELETE FROM house_voters WHERE import_id IN ({placeholders})", ids)
             existing = set()
         else:
-            existing = {int(r[0]) for r in conn.execute(
-                f"SELECT crop_id FROM house_voters WHERE import_id IN ({placeholders})", ids
-            ).fetchall()}
-        try:
+            # Only look up already-extracted IDs in this batch. Loading every
+            # crop_id for a 50k-voter import on every batch is needless O(N^2)
+            # memory/SQL work.
+            batch_crop_ids = [int(r["crop_id"]) for r in rows]
+            existing = set()
+            if batch_crop_ids:
+                batch_marks = ",".join("?" for _ in batch_crop_ids)
+                existing = {int(r[0]) for r in conn.execute(
+                    f"SELECT crop_id FROM house_voters WHERE crop_id IN ({batch_marks})",
+                    batch_crop_ids
+                ).fetchall()}
+        # Restrict the OCR cache read to pages represented in this batch.
+        # The former query loaded the entire selected import's word-box cache
+        # into memory on every 120-record request.
+        page_keys = sorted({(int(r["import_id"]), int(r["page_num"])) for r in rows})
+        cache_rows = []
+        if page_keys:
+            cache_where = " OR ".join("(import_id=? AND page_num=?)" for _ in page_keys)
+            cache_args = [value for pair in page_keys for value in pair]
             cache_rows = conn.execute(
-                f"SELECT import_id, page_num, words_json FROM page_ocr_cache WHERE import_id IN ({placeholders})", ids
+                f"SELECT import_id, page_num, words_json FROM page_ocr_cache WHERE {cache_where}",
+                cache_args
             ).fetchall()
-        except Exception:
-            cache_rows = []
     if not rows:
         if after_crop_id > 0:
             with get_conn() as conn:
@@ -512,7 +549,13 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
     tesseract_available = bool(shutil.which("tesseract"))
     documents: dict[str, fitz.Document] = {}
     ocr_pages: dict[tuple[str, int], tuple[list[dict], float]] = {}
-    cached_ocr = {(int(r["import_id"]), int(r["page_num"])): json.loads(r["words_json"] or "[]") for r in cache_rows}
+    cached_ocr = {}
+    for cache_row in cache_rows:
+        try:
+            cached_ocr[(int(cache_row["import_id"]), int(cache_row["page_num"]))] = json.loads(cache_row["words_json"] or "[]")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            # A damaged cache entry must trigger OCR again, not abort the job.
+            continue
     new_ocr_cache: dict[tuple[int, int], list[dict]] = {}
     required_fields = ("name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
     try:
@@ -662,30 +705,57 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
     }
 
 
-def get_records(import_ids: list[int] | None = None) -> list[dict]:
+def get_records(import_ids: list[int] | None = None, include_raw_text: bool = False) -> list[dict]:
+    # Do not ship the often-large OCR source text for every voter to the React
+    # renderer. It is fetched lazily only when the user opens a record's source
+    # text panel.
+    raw_column = ", h.raw_text" if include_raw_text else ""
+    if import_ids:
+        ids = sorted({int(v) for v in import_ids})
+        if not ids:
+            return []
+        placeholders = ",".join("?" for _ in ids)
+        query = f"""
+            SELECT h.id, h.crop_id, h.import_id, h.serial, h.name, h.voter_no,
+                   h.father, h.mother, h.occupation, h.birth_date, h.address,
+                   h.house_name, h.confidence, h.source_type, h.verified{raw_column},
+                   c.page_num, c.slot_index, i.file_name, i.source_path,
+                   i.district, i.upazila, i.union_name, i.ward,
+                   i.polling_center, i.voter_area, i.gender
+            FROM house_voters h JOIN imports i ON i.id=h.import_id
+            JOIN voter_crops c ON c.id=h.crop_id
+            WHERE h.import_id IN ({placeholders})
+            ORDER BY h.import_id, h.serial
+        """
+        params = ids
+    else:
+        query = f"""
+            SELECT h.id, h.crop_id, h.import_id, h.serial, h.name, h.voter_no,
+                   h.father, h.mother, h.occupation, h.birth_date, h.address,
+                   h.house_name, h.confidence, h.source_type, h.verified{raw_column},
+                   c.page_num, c.slot_index, i.file_name, i.source_path,
+                   i.district, i.upazila, i.union_name, i.ward,
+                   i.polling_center, i.voter_area, i.gender
+            FROM house_voters h JOIN imports i ON i.id=h.import_id
+            JOIN voter_crops c ON c.id=h.crop_id
+            ORDER BY i.district, i.upazila, i.union_name, i.ward, h.import_id, h.serial
+        """
+        params = []
     with get_conn() as conn:
-        if import_ids:
-            ids = sorted({int(v) for v in import_ids})
-            placeholders = ",".join("?" for _ in ids)
-            rows = conn.execute(f"""
-                SELECT h.*, c.page_num, c.slot_index, i.file_name, i.source_path,
-                       i.district, i.upazila, i.union_name, i.ward,
-                       i.polling_center, i.voter_area, i.gender
-                FROM house_voters h JOIN imports i ON i.id=h.import_id
-                JOIN voter_crops c ON c.id=h.crop_id
-                WHERE h.import_id IN ({placeholders})
-                ORDER BY h.import_id, h.serial
-            """, ids).fetchall()
-        else:
-            rows = conn.execute("""
-                SELECT h.*, c.page_num, c.slot_index, i.file_name, i.source_path,
-                       i.district, i.upazila, i.union_name, i.ward,
-                       i.polling_center, i.voter_area, i.gender
-                FROM house_voters h JOIN imports i ON i.id=h.import_id
-                JOIN voter_crops c ON c.id=h.crop_id
-                ORDER BY i.district, i.upazila, i.union_name, i.ward, h.import_id, h.serial
-            """).fetchall()
+        rows = conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
+
+
+def get_record_source(record_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("""
+            SELECT h.id, h.raw_text, i.source_path
+            FROM house_voters h JOIN imports i ON i.id=h.import_id
+            WHERE h.id=?
+        """, (int(record_id),)).fetchone()
+    if not row:
+        raise ValueError("ভোটার রেকর্ড পাওয়া যায়নি")
+    return dict(row)
 
 
 def save_record(params: dict) -> dict:
