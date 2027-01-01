@@ -12,7 +12,7 @@ from .db import (
 )
 from .importer import import_voter_pdf, preview_voter_pdf, preview_crop_samples, preview_voter_crop
 from .generate import generate_slips_pdf, generate_batch_pdfs
-from .house_word import extract_records as extract_house_records, get_records as get_house_records, get_record_source as get_house_record_source, save_record as save_house_record, export_house_word
+from .house_word import extract_records as extract_house_records, get_records as get_house_records, get_records_page as get_house_records_page, get_record_source as get_house_record_source, save_record as save_house_record, export_house_word
 from .bulk_import import bulk_import_folder
 from .digits import bengali_digits
 
@@ -32,6 +32,14 @@ def handle_request(method: str, params: dict):
 
     if method == "get_house_voters":
         return get_house_records(params.get("import_ids"), include_raw_text=bool(params.get("include_raw_text", False)))
+
+    if method == "get_house_voters_page":
+        return get_house_records_page(
+            params.get("import_ids"),
+            offset=int(params.get("offset", 0)),
+            limit=int(params.get("limit", 30)),
+            search=str(params.get("search", "")),
+        )
 
     if method == "get_house_voter_source":
         return get_house_record_source(int(params.get("id", 0)))

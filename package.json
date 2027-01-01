@@ -1,6 +1,6 @@
 {
   "name": "voterslip-pro",
-  "version": "5.13.1",
+  "version": "5.15.0",
   "description": "VoterSlip Pro — election voter PDF and batch slip management",
   "author": "ABDUL KADIR",
   "main": "dist-electron/main/index.js",

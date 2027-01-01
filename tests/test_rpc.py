@@ -84,6 +84,15 @@ class CandidateRpcTests(unittest.TestCase):
             rpc.handle_request("export_house_word", {"output_path": "out.docx", "import_ids": [7]})
         self.assertEqual(calls, [(0, 30), (120, 30)])
 
+    def test_house_voter_page_rpc_forwards_bounded_query(self):
+        expected = {"items": [{"id": 9}], "total": 51, "auto_checked": 40, "needs_attention": 11}
+        with patch.object(rpc, "get_house_records_page", return_value=expected) as mocked:
+            result = rpc.handle_request("get_house_voters_page", {
+                "import_ids": [2, 3], "offset": 30, "limit": 30, "search": "রহিম"
+            })
+        self.assertEqual(result, expected)
+        mocked.assert_called_once_with([2, 3], offset=30, limit=30, search="রহিম")
+
     def test_get_candidates_returns_empty_list_when_no_profiles(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = os.path.join(directory, "voterslip-test.db")

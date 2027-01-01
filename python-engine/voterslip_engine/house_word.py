@@ -470,6 +470,10 @@ def _quality(parsed: dict, confidence: float, source_type: str) -> tuple[int, li
         value = _clean(parsed.get(field, ""))
         if re.search(r"(?:ভোটার\s*)?নং\s*[:：]?\s*[০-৯0-9]{5,}|ঠিকানা\s*[:：]", value):
             warnings.append(f"{field} ফিল্ডে অন্য তথ্য মিশে গেছে")
+    # Tesseract confidence is a useful review signal, not a probability of
+    # factual correctness. Cached page OCR keeps each word's original score.
+    if ("ocr" in str(source_type).lower() or "tesseract" in str(source_type).lower()) and confidence < 45:
+        warnings.append("OCR confidence কম; মূল PDF দেখে যাচাই করুন")
     # Deterministic structural score only; it is not an OCR probability or
     # proof that names/IDs match the Election Commission master database.
     fields = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
@@ -546,6 +550,7 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
     processed = skipped = 0
     pending = []
     page_ocr_runs = 0
+    crop_ocr_runs = 0
     tesseract_available = bool(shutil.which("tesseract"))
     documents: dict[str, fitz.Document] = {}
     ocr_pages: dict[tuple[str, int], tuple[list[dict], float]] = {}
@@ -635,6 +640,46 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                 # as a separate future/on-demand recovery operation, never an
                 # automatic per-record pass during bulk extraction.
                 best_score, best_warnings = _quality(parsed, confidence, source_type)
+                # A single page OCR pass can miss small Bengali glyphs in a
+                # dense three-column voter cell. Only low-quality cells get a
+                # focused crop retry, so clean pages retain the fast page-cache
+                # path while incomplete/invalid records receive extra recovery.
+                needs_crop_retry = (
+                    best_score < 80
+                    or len(_digits(parsed.get("voter_no", ""))) not in {10, 12, 13, 17}
+                    or (parsed.get("birth_date") and not _valid_date(parsed["birth_date"]))
+                )
+                if needs_crop_retry and tesseract_available:
+                    crop_candidates = []
+                    for crop_psm in (6, 11):
+                        crop_text, crop_conf = _ocr_crop_text(page, rect, psm=crop_psm)
+                        crop_ocr_runs += 1
+                        if not crop_text.strip():
+                            continue
+                        crop_parsed = _parse_record(crop_text, fallback_serial)
+                        if not text_is_corrupt:
+                            # Preserve text-layer values; use focused OCR only
+                            # to fill fields that the PDF text layer omitted.
+                            for field in FIELDS:
+                                if not _clean(crop_parsed.get(field, "")) and _clean(parsed.get(field, "")):
+                                    crop_parsed[field] = parsed[field]
+                        crop_parsed["serial"] = fallback_serial or crop_parsed.get("serial", "")
+                        crop_parsed["house_name"] = _house_from_address(crop_parsed.get("address", "")) or _clean(crop_parsed.get("house_name", ""))
+                        crop_score, crop_warnings = _quality(crop_parsed, crop_conf, "tesseract-crop")
+                        crop_candidates.append((crop_score, crop_conf, crop_parsed, crop_text, crop_warnings))
+                        # PSM 11 is a recovery layout; do not run it if PSM 6
+                        # already produced a structurally complete candidate.
+                        if crop_score >= 90 and not crop_warnings:
+                            break
+                    if crop_candidates:
+                        crop_score, crop_conf, crop_parsed, crop_text, crop_warnings = max(
+                            crop_candidates, key=lambda item: (item[0], item[1])
+                        )
+                        if crop_score > best_score or (crop_score == best_score and crop_conf > confidence):
+                            parsed = crop_parsed
+                            confidence = crop_conf
+                            ocr_raw = (ocr_raw + "\n[FOCUSED OCR]\n" + crop_text).strip()
+                            source_type += "+crop-recovery"
 
             if source_type == "cancelled":
                 continue
@@ -697,7 +742,7 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
         "tesseract_available": tesseract_available or bool(cached_ocr),
         "cached_ocr_pages": len(cached_ocr),
         "page_ocr_runs": page_ocr_runs,
-        "crop_ocr_runs": 0,
+        "crop_ocr_runs": crop_ocr_runs,
         "elapsed_sec": round(time.perf_counter() - started_at, 2),
         "last_crop_id": int(rows[-1]["crop_id"]),
         "has_more": bool(len(rows) >= max(20, min(300, int(batch_size)))),
@@ -745,6 +790,58 @@ def get_records(import_ids: list[int] | None = None, include_raw_text: bool = Fa
         rows = conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
 
+
+
+def get_records_page(import_ids: list[int] | None = None, *, offset: int = 0, limit: int = 30, search: str = "") -> dict:
+    """Return one bounded page of voter records plus database-side totals.
+
+    The House-wise UI must not transfer all 50k records into the Electron
+    renderer just to display 30 rows. Full records remain available to the
+    document exporter through get_records().
+    """
+    offset = max(0, int(offset))
+    limit = max(1, min(200, int(limit)))
+    ids = sorted({int(value) for value in (import_ids or []) if int(value) > 0})
+    if not ids:
+        return {"items": [], "total": 0, "auto_checked": 0, "needs_attention": 0, "incomplete": 0}
+    placeholders = ",".join("?" for _ in ids)
+    params: list = list(ids)
+    where = f"h.import_id IN ({placeholders})"
+    term = str(search or "").strip()
+    if term:
+        # Search both Bengali and ASCII digit spellings so a user can type
+        # either form regardless of how the source PDF stored the number.
+        normalized_term = term.translate(BN_DIGITS)
+        patterns = [f"%{term}%", f"%{normalized_term}%"]
+        fields = ("h.serial", "h.name", "h.voter_no", "h.father", "h.mother", "h.house_name", "h.address")
+        clauses = [f"{field} LIKE ?" for field in fields for _ in patterns]
+        where += " AND (" + " OR ".join(clauses) + ")"
+        params.extend(pattern for _field in fields for pattern in patterns)
+    base = f"FROM house_voters h JOIN imports i ON i.id=h.import_id JOIN voter_crops c ON c.id=h.crop_id WHERE {where}"
+    with get_conn() as conn:
+        stats = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN h.verified=1 THEN 1 ELSE 0 END),0), "
+            "COALESCE(SUM(CASE WHEN h.serial='' OR h.name='' OR h.voter_no='' OR h.father='' "
+            "OR h.mother='' OR h.occupation='' OR h.birth_date='' OR h.address='' THEN 1 ELSE 0 END),0) " + base,
+            params
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT h.id, h.crop_id, h.import_id, h.serial, h.name, h.voter_no, "
+            "h.father, h.mother, h.occupation, h.birth_date, h.address, h.house_name, "
+            "h.confidence, h.source_type, h.verified, c.page_num, c.slot_index, "
+            "i.file_name, i.source_path, i.district, i.upazila, i.union_name, i.ward, "
+            "i.polling_center, i.voter_area, i.gender " + base +
+            " ORDER BY h.import_id, h.serial LIMIT ? OFFSET ?",
+            [*params, limit, offset]
+        ).fetchall()
+    total, checked, incomplete = (int(stats[0] or 0), int(stats[1] or 0), int(stats[2] or 0))
+    return {
+        "items": [dict(row) for row in rows],
+        "total": total,
+        "auto_checked": checked,
+        "needs_attention": max(0, total - checked),
+        "incomplete": incomplete,
+    }
 
 def get_record_source(record_id: int) -> dict:
     with get_conn() as conn:

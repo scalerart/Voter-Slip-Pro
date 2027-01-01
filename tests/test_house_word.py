@@ -129,6 +129,12 @@ class HouseWordTests(unittest.TestCase):
         self.assertTrue(house_word._looks_corrupt_pdf_text("Ïভাটার নং: ১২৩"))
         self.assertFalse(house_word._looks_corrupt_pdf_text(self.SAMPLE))
 
+    def test_low_confidence_ocr_is_flagged_for_manual_source_review(self):
+        row = house_word._parse_record(self.SAMPLE, "০০০১")
+        score, warnings = house_word._quality(row, 32.0, "tesseract-page")
+        self.assertIn("OCR confidence কম; মূল PDF দেখে যাচাই করুন", warnings)
+        self.assertLess(score, 100)
+
     def test_twelve_digit_legacy_voter_number_is_valid(self):
         row = house_word._parse_record(self.SAMPLE, "০০০১")
         self.assertEqual(len(house_word._digits(row["voter_no"])), 12)
@@ -186,7 +192,48 @@ class HouseWordTests(unittest.TestCase):
             self.assertEqual(result["needs_attention"], 1)
 
 
-    def test_bulk_extraction_ocr_runs_once_per_page_not_once_per_voter(self):
+    def test_house_voter_page_query_is_bounded_and_reports_full_totals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "paged.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE house_voters (
+                    id INTEGER PRIMARY KEY, crop_id INTEGER, import_id INTEGER, serial TEXT,
+                    name TEXT, voter_no TEXT, father TEXT, mother TEXT, occupation TEXT,
+                    birth_date TEXT, address TEXT, house_name TEXT, confidence REAL,
+                    source_type TEXT, verified INTEGER
+                );
+                CREATE TABLE imports (
+                    id INTEGER PRIMARY KEY, file_name TEXT, source_path TEXT, district TEXT,
+                    upazila TEXT, union_name TEXT, ward TEXT, polling_center TEXT, voter_area TEXT, gender TEXT
+                );
+                CREATE TABLE voter_crops (id INTEGER PRIMARY KEY, page_num INTEGER, slot_index INTEGER);
+                INSERT INTO imports VALUES (1,'list.pdf','source.pdf','লক্ষ্মীপুর','রায়পুর','সোনাপুর','৭','','চরবগা','male');
+            """)
+            for index in range(1, 76):
+                conn.execute("INSERT INTO voter_crops VALUES (?,?,?)", (index, 1, index))
+                conn.execute("""INSERT INTO house_voters VALUES
+                    (?,?,1,?,?,?,'পিতা','মাতা','কৃষক','১২/০৪/১৯৭২','রহিম বাড়ি','রহিম বাড়ি',90,'pdf-text',?)
+                """, (index, index, str(index).zfill(4), f'ভোটার {index}', str(510400000000+index), int(index % 2 == 0)))
+            conn.commit(); conn.close()
+            def test_conn():
+                connection = sqlite3.connect(db_path, factory=ClosingSQLiteConnection)
+                connection.row_factory = sqlite3.Row
+                return connection
+            with patch.object(house_word, "get_conn", test_conn):
+                first = house_word.get_records_page([1], offset=0, limit=30)
+                second = house_word.get_records_page([1], offset=30, limit=30)
+                filtered = house_word.get_records_page([1], offset=0, limit=30, search="ভোটার ৭৫")
+            self.assertEqual(len(first["items"]), 30)
+            self.assertEqual(len(second["items"]), 30)
+            self.assertEqual(first["total"], 75)
+            self.assertEqual(first["auto_checked"], 37)
+            self.assertEqual(first["needs_attention"], 38)
+            self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["items"][0]["name"], "ভোটার 75")
+
+    def test_bulk_extraction_uses_page_ocr_then_targeted_crop_recovery(self):
         import fitz
         from unittest.mock import Mock
         from voterslip_engine import db
@@ -212,22 +259,23 @@ class HouseWordTests(unittest.TestCase):
                 class FakePage:
                     rect = fitz.Rect(0, 0, 600, 800)
                     def get_text(self, *args, **kwargs):
-                        return "নাম: পরীক্ষামূলক"
+                        return "Ïভোটার নং: ১২৩"
                 class FakeDocument:
                     def __len__(self): return 1
                     def __getitem__(self, index): return FakePage()
                     def close(self): pass
 
-                page_ocr = Mock(return_value=([], 55.0))
+                page_ocr = Mock(return_value=([], 92.0))
                 with patch.object(house_word.fitz, "open", return_value=FakeDocument()), \
                      patch.object(house_word.shutil, "which", return_value="tesseract"), \
                      patch.object(house_word, "_ocr_page_words", page_ocr), \
                      patch.object(house_word, "_ocr_words_in_rect", return_value=("নাম: পরীক্ষামূলক", 55.0)), \
-                     patch.object(house_word, "_ocr_crop_text", side_effect=AssertionError("per-voter crop OCR must not run")):
+                     patch.object(house_word, "_ocr_crop_text", return_value=(HouseWordTests.SAMPLE, 96.0)) as crop_ocr:
                     result = house_word.extract_records([import_id])
                 self.assertEqual(page_ocr.call_count, 1)
                 self.assertEqual(result["page_ocr_runs"], 1)
-                self.assertEqual(result["crop_ocr_runs"], 0)
+                self.assertEqual(crop_ocr.call_count, 2)
+                self.assertEqual(result["crop_ocr_runs"], 2)
                 self.assertEqual(result["processed"], 2)
 
     def test_export_all_869_unverified_records_without_manual_verification(self):

@@ -161,7 +161,11 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const scopedImports = useMemo(() => filterImportsByScope(imports, scope), [imports, scope]);
   const scopedIds = useMemo(() => selected.filter(id => scopedImports.some(item => item.id === id)), [selected, scopedImports]);
   const [records, setRecords] = useState<any[]>([]);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [autoCheckedCount, setAutoCheckedCount] = useState(0);
+  const [attentionCount, setAttentionCount] = useState(0);
   const [search, setSearch] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(0);
   const pageSize = 30;
   const [loadingRecords, setLoadingRecords] = useState(false);
@@ -175,9 +179,14 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
   const loadRecords = async () => {
     setLoadingRecords(true);
     try {
-      const rows = await window.api.rpc('get_house_voters', { import_ids: scopedIds, include_raw_text: false });
-      setRecords(rows || []);
-      setPage(0);
+      const result = await window.api.rpc('get_house_voters_page', {
+        import_ids: scopedIds, include_raw_text: false,
+        offset: page * pageSize, limit: pageSize, search: searchQuery
+      });
+      setRecords(result?.items || []);
+      setTotalRecords(Number(result?.total || 0));
+      setAutoCheckedCount(Number(result?.auto_checked || 0));
+      setAttentionCount(Number(result?.needs_attention || 0));
     } catch (error: any) {
       setStatus({ type: 'err', text: tr('ভোটার রেকর্ড লোড হয়নি: ', 'Could not load voter records: ') + error.message });
     } finally {
@@ -185,10 +194,16 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     }
   };
 
+  const scopeKey = scopedIds.join(',');
+  useEffect(() => { setPage(0); }, [scopeKey]);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   useEffect(() => {
     if (scopedIds.length) loadRecords();
-    else setRecords([]);
-  }, [scopedIds.join(',')]);
+    else { setRecords([]); setTotalRecords(0); setAutoCheckedCount(0); setAttentionCount(0); }
+  }, [scopeKey, page, searchQuery]);
 
   const toggleImport = (id: number) => {
     setSelected(prev => prev.includes(id) ? prev.filter(v => v !== id) : [...prev, id]);
@@ -221,6 +236,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       let totalInserted = 0;
       let totalSkipped = 0;
       let totalOcrRuns = 0;
+      let totalCropOcrRuns = 0;
       let totalCachePages = 0;
       let totalElapsed = 0;
       do {
@@ -234,6 +250,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
         totalInserted += Number(result.inserted || 0);
         totalSkipped += Number(result.already_exists || 0);
         totalOcrRuns += Number(result.page_ocr_runs || 0);
+        totalCropOcrRuns += Number(result.crop_ocr_runs || 0);
         totalCachePages = Math.max(totalCachePages, Number(result.cached_ocr_pages || 0));
         totalElapsed += Number(result.elapsed_sec || 0);
         setStatus({ type: 'ok', text: `ধাপ ${batchNo}: ${totalProcessed}টি রেকর্ড প্রক্রিয়াকৃত, ${totalInserted}টি নতুন সংরক্ষিত; কাজ চলমান...` });
@@ -241,7 +258,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       await loadRecords();
       setStatus({
         type: result?.tesseract_available ? 'ok' : 'warn',
-        text: `${result?.message || ''} মোট সময়: ${totalElapsed.toFixed(1)} সেকেন্ড; ধাপ: ${batchNo}; পৃষ্ঠা OCR: ${totalOcrRuns}; Cache পৃষ্ঠা: ${totalCachePages}; প্রতি-ভোটার অতিরিক্ত OCR: ০; প্রক্রিয়াকৃত: ${totalProcessed}, নতুন: ${totalInserted}, আগে ছিল/বাদ: ${totalSkipped}, অটো-চেক সম্পূর্ণ: ${result?.auto_checked ?? 0}, সতর্কতা: ${result?.needs_attention ?? 0}.`
+        text: `${result?.message || ''} মোট সময়: ${totalElapsed.toFixed(1)} সেকেন্ড; ধাপ: ${batchNo}; পৃষ্ঠা OCR: ${totalOcrRuns}; লক্ষ্যভিত্তিক Crop OCR: ${totalCropOcrRuns}; Cache পৃষ্ঠা: ${totalCachePages}; প্রক্রিয়াকৃত: ${totalProcessed}, নতুন: ${totalInserted}, আগে ছিল/বাদ: ${totalSkipped}, অটো-চেক সম্পূর্ণ: ${result?.auto_checked ?? 0}, সতর্কতা: ${result?.needs_attention ?? 0}.`
       });
     } catch (error: any) {
       setStatus({ type: 'err', text: tr('তথ্য সংগ্রহ ব্যর্থ: ', 'Data extraction failed: ') + error.message });
@@ -287,15 +304,8 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     }
   };
 
-  const filtered = records.filter(row => {
-    const haystack = [row.serial,row.name,row.voter_no,row.father,row.mother,row.house_name,row.address].join(' ').toLocaleLowerCase();
-    return haystack.includes(search.toLocaleLowerCase());
-  });
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
-  const autoCheckedCount = records.filter(row => !!row.verified).length;
-  const attentionCount = records.length - autoCheckedCount;
-  const completeCount = records.filter(row => ['serial','name','voter_no','father','mother','occupation','birth_date','address','house_name'].every(k => String(row[k] || '').trim())).length;
+  const pageCount = Math.max(1, Math.ceil(totalRecords / pageSize));
+  const visible = records;
   const fields: [string,string][] = [
     ['serial',tr('ক্রমিক','Serial')],['name',tr('নাম','Name')],['voter_no',tr('ভোটার নং','Voter No.')],['father',tr('পিতা','Father')],['mother',tr('মাতা','Mother')],
     ['occupation',tr('পেশা','Occupation')],['birth_date',tr('জন্ম তারিখ','Date of birth')],['address',tr('পূর্ণ ঠিকানা','Full address')],['house_name',tr('বাড়ির নাম','House name')]
@@ -308,7 +318,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
     </div>
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {[
-        [tr('নির্বাচিত PDF','Selected PDFs'),scopedIds.length],[tr('মোট রেকর্ড','Total records'),records.length],[tr('অটো-চেক সম্পূর্ণ','Auto-check complete'),autoCheckedCount],[tr('সতর্কতা','Needs review'),attentionCount]
+        [tr('নির্বাচিত PDF','Selected PDFs'),scopedIds.length],[tr('মোট রেকর্ড','Total records'),totalRecords],[tr('অটো-চেক সম্পূর্ণ','Auto-check complete'),autoCheckedCount],[tr('সতর্কতা','Needs review'),attentionCount]
       ].map(([label,value])=><div key={String(label)} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3"><div className="text-xs text-slate-400">{label}</div><div className="mt-1 text-xl font-bold text-white">{value}</div></div>)}
     </div>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
@@ -324,16 +334,16 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       <div className="flex flex-wrap gap-2">
         <button disabled={busy || !scopedIds.length} onClick={()=>extract(false)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileSpreadsheet size={16}/> {tr('তথ্য সংগ্রহ / OCR চালান','Extract voter data')}</button>
         <button disabled={busy || !scopedIds.length} onClick={()=>extract(true)} className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 px-4 py-2.5 text-sm font-semibold text-amber-200 disabled:opacity-40"><FileCheck2 size={16}/> পুরোনো OCR ফলাফল নতুন করে তৈরি</button>
-        <button disabled={busy || !scopedIds.length || !records.length} onClick={exportWord} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileText size={16}/> {tr('Word ফাইল তৈরি করুন','Create Word document')}</button>
+        <button disabled={busy || !scopedIds.length || !totalRecords} onClick={exportWord} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><FileText size={16}/> {tr('Word ফাইল তৈরি করুন','Create Word document')}</button>
         <button disabled={loadingRecords || !scopedIds.length} onClick={loadRecords} className="inline-flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-200 disabled:opacity-40"><FileCheck2 size={16}/> রিফ্রেশ</button>
       </div>
-      <p className="text-xs text-emerald-300">স্বয়ংক্রিয় ব্যবস্থা: PDF Text Layer ও Bengali OCR থেকে তথ্য সংগ্রহ করে নম্বরের দৈর্ঘ্য, তারিখ, প্রয়োজনীয় ফিল্ড, অসম্পূর্ণতা ও ডুপ্লিকেট পরীক্ষা করা হয়। Word Export-এর আগে হাতে Verified করা বাধ্যতামূলক নয়। OCR-এ অস্পষ্ট অংশ অনুমান করে পূরণ করা হয় না; সেগুলো সতর্কতা হিসেবে দেখানো হয়।</p>
+      <p className="text-xs text-emerald-300">OCR উন্নয়ন: প্রথমে পৃষ্ঠা-ভিত্তিক বাংলা OCR; তথ্য অসম্পূর্ণ/অস্বাভাবিক হলে শুধু সংশ্লিষ্ট ভোটার ঘরে PSM 6 ও প্রয়োজন হলে PSM 11 দিয়ে পুনরায় OCR করা হয়। নম্বরের দৈর্ঘ্য, তারিখ ও প্রয়োজনীয় ফিল্ড পরীক্ষা করা হয়। গঠনগত স্কোর OCR-এর নির্ভুলতার শতাংশ নয়। ভোটারের নাম/নম্বরের সত্যতা নিশ্চিত করতে মূল PDF দেখে যাচাই করুন।</p>
     </section>
     <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">{tr('স্বয়ংক্রিয়ভাবে সংগৃহীত তথ্য · প্রয়োজনে সম্পাদনা', 'Automatically extracted data · edit if needed')}</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder={tr("সিরিয়াল / নাম / বাড়ি খুঁজুন", "Search serial / name / house")} className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
       {loadingRecords ? <p className="p-6 text-center text-slate-400">{tr('লোড হচ্ছে...', 'Loading...')}</p> : !visible.length ? <p className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো রেকর্ড নেই। প্রথমে তথ্য সংগ্রহ করুন।', 'No records yet. Extract the data first.')}</p> : <div className="space-y-3">
         {visible.map(row=><div key={row.id} className={`rounded-xl border p-3 ${row.verified ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/20 bg-slate-950/70'}`}>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : row.source_type.includes('cached-ocr') ? 'Import-time OCR cache' : `OCR / Text score ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : `${row.source_type.includes('crop-recovery') ? 'Focused OCR recovery' : row.source_type.includes('cached-ocr') ? 'Cached Bengali OCR' : 'Bengali OCR'} · গঠনগত স্কোর ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
             {fields.map(([key,label])=><label key={key} className="flex flex-col gap-1 text-[11px] text-slate-400">{label}<input value={row[key] || ''} onChange={e=>patchRecord(row.id,key,e.target.value)} className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"/></label>)}
           </div>
@@ -348,7 +358,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
           }}><summary className="cursor-pointer">{tr('মূল PDF থেকে পাওয়া কাঁচা লেখা দেখুন', 'View raw text from source PDF')}</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-950 p-3 font-sans">{rawTextLoading[row.id] ? 'লোড হচ্ছে...' : (rawTextById[row.id] ?? tr('খুললে কাঁচা লেখা লোড হবে।', 'Raw source text loads when opened.'))}</pre><button onClick={()=>row.source_path && window.api.openInFolder(row.source_path)} className="mt-2 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-sky-300"><FolderOpen size={13} className="mr-1 inline"/>{tr('মূল PDF ফাইল দেখুন', 'Open source PDF')}</button></details>
           <div className="mt-2 flex justify-end"><button disabled={busy} onClick={()=>saveRecord(row)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{tr('সংশোধিত তথ্য সংরক্ষণ', 'Save corrected data')}</button></div>
         </div>)}
-        <div className="flex items-center justify-between text-xs text-slate-400"><span>{filtered.length}টি রেকর্ড · পৃষ্ঠা {page+1}/{pageCount}</span><div className="flex gap-2"><button disabled={page===0} onClick={()=>setPage(v=>Math.max(0,v-1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">আগের</button><button disabled={page+1>=pageCount} onClick={()=>setPage(v=>Math.min(pageCount-1,v+1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">পরের</button></div></div>
+        <div className="flex items-center justify-between text-xs text-slate-400"><span>{totalRecords}টি রেকর্ড · পৃষ্ঠা {page+1}/{pageCount}</span><div className="flex gap-2"><button disabled={page===0} onClick={()=>setPage(v=>Math.max(0,v-1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">আগের</button><button disabled={page+1>=pageCount} onClick={()=>setPage(v=>Math.min(pageCount-1,v+1))} className="rounded-lg border border-slate-700 px-3 py-1.5 disabled:opacity-30">পরের</button></div></div>
       </div>}
     </section>
   </div>;
