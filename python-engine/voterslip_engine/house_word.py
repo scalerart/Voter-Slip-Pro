@@ -455,7 +455,7 @@ def _quality(parsed: dict, confidence: float, source_type: str) -> tuple[int, li
     return min(100, score), warnings
 
 
-def extract_records(import_ids: list[int], force: bool = False) -> dict:
+def extract_records(import_ids: list[int], force: bool = False, after_crop_id: int = 0, batch_size: int = 120) -> dict:
     """Extract all selected records, OCR once per page, then bulk-write to SQLite.
 
     Text-layer extraction is preferred. OCR supplements incomplete text-layer
@@ -473,9 +473,10 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
                    i.district, i.upazila, i.union_name, i.ward, i.polling_center,
                    i.voter_area, i.gender
             FROM voter_crops c JOIN imports i ON i.id=c.import_id
-            WHERE i.id IN ({placeholders})
-            ORDER BY i.id, c.page_num, c.slot_index
-        """, ids).fetchall()
+            WHERE i.id IN ({placeholders}) AND c.id > ?
+            ORDER BY c.id
+            LIMIT ?
+        """, [*ids, max(0, int(after_crop_id)), max(20, min(300, int(batch_size)))]).fetchall()
         if force:
             conn.execute(f"DELETE FROM house_voters WHERE import_id IN ({placeholders})", ids)
             existing = set()
@@ -490,6 +491,19 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
         except Exception:
             cache_rows = []
     if not rows:
+        if after_crop_id > 0:
+            with get_conn() as conn:
+                current = conn.execute(
+                    f"SELECT COUNT(*), SUM(CASE WHEN verified=1 THEN 1 ELSE 0 END) FROM house_voters WHERE import_id IN ({placeholders})", ids
+                ).fetchone()
+            total = int(current[0] or 0)
+            auto_checked_count = int(current[1] or 0)
+            return {"processed": 0, "inserted": 0, "already_exists": 0, "total_records": total,
+                    "auto_checked": auto_checked_count, "needs_attention": max(0, total-auto_checked_count),
+                    "tesseract_available": bool(shutil.which("tesseract")), "cached_ocr_pages": 0,
+                    "page_ocr_runs": 0, "crop_ocr_runs": 0, "elapsed_sec": round(time.perf_counter()-started_at, 2),
+                    "last_crop_id": after_crop_id, "has_more": False,
+                    "message": "নির্বাচিত তালিকার সব রেকর্ড প্রক্রিয়া সম্পন্ন হয়েছে।"}
         raise ValueError("নির্বাচিত তালিকায় কোনো ভোটার ক্রপ পাওয়া যায়নি")
 
     processed = skipped = 0
@@ -499,6 +513,7 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
     documents: dict[str, fitz.Document] = {}
     ocr_pages: dict[tuple[str, int], tuple[list[dict], float]] = {}
     cached_ocr = {(int(r["import_id"]), int(r["page_num"])): json.loads(r["words_json"] or "[]") for r in cache_rows}
+    new_ocr_cache: dict[tuple[int, int], list[dict]] = {}
     required_fields = ("name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
     try:
         for row in rows:
@@ -551,6 +566,7 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
                     elif tesseract_available:
                         ocr_pages[key] = _ocr_page_words(page)
                         page_ocr_runs += 1
+                        new_ocr_cache[cache_key] = ocr_pages[key][0]
                     else:
                         ocr_pages[key] = ([], 0.0)
                 page_ocr_raw, page_conf = _ocr_words_in_rect(ocr_pages[key][0], rect)
@@ -602,6 +618,16 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
         for pdf in documents.values():
             pdf.close()
 
+    # Persist page-level OCR word boxes so later extraction retries and Word
+    # exports reuse the expensive OCR result instead of launching Tesseract again.
+    if new_ocr_cache:
+        with get_conn() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO page_ocr_cache (import_id, page_num, words_json, word_count) VALUES (?,?,?,?)",
+                [(import_id, page_num, json.dumps(words, ensure_ascii=False), len(words))
+                 for (import_id, page_num), words in new_ocr_cache.items()]
+            )
+
     inserted = 0
     if pending:
         with get_conn() as conn:
@@ -630,7 +656,9 @@ def extract_records(import_ids: list[int], force: bool = False) -> dict:
         "page_ocr_runs": page_ocr_runs,
         "crop_ocr_runs": 0,
         "elapsed_sec": round(time.perf_counter() - started_at, 2),
-        "message": "প্রতি পৃষ্ঠায় সর্বোচ্চ একবার OCR চালিয়ে তথ্য সংগ্রহ হয়েছে; একই পৃষ্ঠার সব ভোটারে OCR ফল পুনর্ব্যবহার করা হয়েছে।",
+        "last_crop_id": int(rows[-1]["crop_id"]),
+        "has_more": bool(len(rows) >= max(20, min(300, int(batch_size)))),
+        "message": "ধাপে ধাপে তথ্য সংগ্রহ হয়েছে; একই পৃষ্ঠার OCR ফল পুনর্ব্যবহার ও ক্যাশে সংরক্ষণ করা হয়েছে।",
     }
 
 

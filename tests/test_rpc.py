@@ -45,9 +45,9 @@ class CandidateRpcTests(unittest.TestCase):
         expected = {"output_path": "out.docx", "total_voters": 869,
                     "total_houses": 43, "auto_checked": 0, "needs_attention": 869,
                     "incomplete_records": 0, "duplicate_voter_numbers": 0}
-        def fake_extract(ids, force=False):
-            calls.append(("extract", ids, force))
-            return {"processed": 0, "inserted": 0}
+        def fake_extract(ids, force=False, after_crop_id=0, batch_size=120):
+            calls.append(("extract", ids, force, after_crop_id, batch_size))
+            return {"processed": 0, "inserted": 0, "last_crop_id": 99, "has_more": False}
         def fake_export(path, ids):
             calls.append(("export", path, ids))
             return dict(expected)
@@ -56,10 +56,24 @@ class CandidateRpcTests(unittest.TestCase):
             result = rpc.handle_request("export_house_word", {
                 "output_path": "out.docx", "import_ids": [4, 5]
             })
-        self.assertEqual(calls, [("extract", [4, 5], False), ("export", "out.docx", [4, 5])])
+        self.assertEqual(calls, [("extract", [4, 5], False, 0, 120), ("export", "out.docx", [4, 5])])
         self.assertEqual(result["total_voters"], 869)
         self.assertEqual(result["needs_attention"], 869)
         self.assertFalse(result["manual_verification_required"])
+
+    def test_word_export_extracts_all_chunks_before_export(self):
+        calls = []
+        chunks = [
+            {"last_crop_id": 120, "has_more": True, "processed": 120},
+            {"last_crop_id": 240, "has_more": False, "processed": 120},
+        ]
+        def fake_extract(ids, force=False, after_crop_id=0, batch_size=120):
+            calls.append((after_crop_id, batch_size))
+            return chunks[len(calls) - 1]
+        with patch.object(rpc, "extract_house_records", side_effect=fake_extract), \
+             patch.object(rpc, "export_house_word", return_value={"output_path": "out.docx"}):
+            rpc.handle_request("export_house_word", {"output_path": "out.docx", "import_ids": [7]})
+        self.assertEqual(calls, [(0, 120), (120, 120)])
 
     def test_get_candidates_returns_empty_list_when_no_profiles(self):
         with tempfile.TemporaryDirectory() as directory:

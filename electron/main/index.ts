@@ -104,7 +104,7 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 740,
-    title: 'VoterSlip Pro v5.10.6 – First-page Metadata OCR Fix',
+    title: 'VoterSlip Pro',
     icon: iconPath,
     backgroundColor: '#060913',
     webPreferences: {

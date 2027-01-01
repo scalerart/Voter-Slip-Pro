@@ -28,7 +28,7 @@ def handle_request(method: str, params: dict):
             dpi=int(params.get("dpi", 155)))
 
     if method == "extract_house_voters":
-        return extract_house_records(params.get("import_ids", []), force=bool(params.get("force", False)))
+        return extract_house_records(params.get("import_ids", []), force=bool(params.get("force", False)), after_crop_id=int(params.get("after_crop_id", 0)), batch_size=int(params.get("batch_size", 120)))
 
     if method == "get_house_voters":
         return get_house_records(params.get("import_ids"))
@@ -43,7 +43,15 @@ def handle_request(method: str, params: dict):
         # required for Word export; warnings are reported in the document.
         selected_ids = params.get("import_ids") or []
         if selected_ids:
-            extract_house_records(selected_ids, force=False)
+            cursor = 0
+            while True:
+                extraction = extract_house_records(selected_ids, force=False, after_crop_id=cursor, batch_size=120)
+                if not extraction.get("has_more"):
+                    break
+                next_cursor = int(extraction.get("last_crop_id", cursor))
+                if next_cursor <= cursor:
+                    raise RuntimeError("Word export extraction stopped before all voter records were processed")
+                cursor = next_cursor
         result = export_house_word(params.get("output_path", ""), selected_ids or None)
         result["manual_verification_required"] = False
         return result
