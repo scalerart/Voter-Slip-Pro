@@ -104,3 +104,37 @@ img{max-width:100%}
 @media (max-width:860px){.topbar-control{width:auto!important;min-width:44px;padding:0 10px!important;font-size:12px!important;white-space:nowrap}}
 
 .suggestion-hint{display:none}
+
+/* ---- Premium polish ---- */
+.app-main>*{min-width:0}
+.app-main>div:not([class*="topbar"]){width:100%;max-width:1320px;margin-inline:auto}
+.app-shell{letter-spacing:0}
+.app-sidebar nav button{border-radius:12px;border:1px solid transparent;transition:background-color .15s,transform .15s}
+.app-sidebar nav button:hover{background:var(--accent-soft);transform:translateX(2px)}
+.app-main h2{font-size:clamp(1.35rem,1.1rem + 1vw,1.75rem);font-weight:750;line-height:1.35}
+.app-main :is([class*="rounded-2xl"],.ui-card){border-radius:18px;box-shadow:0 1px 2px rgb(0 0 0/.08),0 18px 40px -28px rgb(0 0 0/.45)}
+.ui-head{padding-bottom:12px;border-bottom:1px solid var(--border-strong)}
+.ui-step{background:linear-gradient(135deg,#059669,#0d9488);color:#fff;box-shadow:0 6px 14px -8px #059669}
+.app-main button:is([class*="bg-emerald-6"],[class*="from-emerald-6"]){background-image:linear-gradient(135deg,#059669,#0d9488);color:#fff;box-shadow:0 10px 22px -12px #059669}
+.app-main button:disabled{box-shadow:none}
+.app-main :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea){padding-inline:14px;border-radius:12px}
+.app-main table thead th{font-size:12px;font-weight:700;white-space:nowrap}
+.app-main table td{vertical-align:middle}
+.app-main label{line-height:1.5}
+
+.app-main input[class*="pl-10"]{padding-left:40px}
+
+.import-col{display:flex;flex-direction:column;gap:20px;min-width:0}
+
+.ui-card>div h3{display:none}
+.app-main input[class*="pl-10"]{padding-left:42px!important}
+
+/* Equal-height columns: three cards on the left match the single-PDF card */
+.import-top{align-items:stretch}
+.import-top>.import-col>.ui-card:last-child{flex:1}
+.import-top>.import-col:last-child>.ui-card>button:last-child{margin-top:auto}
+
+/* The PDF picker fills the spare height of the single-PDF card */
+.import-top>.import-col:last-child>.ui-card>div.flex:not(.ui-grid){flex:1;flex-direction:column;justify-content:center;align-items:stretch;gap:10px;padding:18px;min-height:110px;border:1.5px dashed var(--border-strong);border-radius:14px;background:var(--accent-soft)}
+.import-top>.import-col:last-child>.ui-card>div.flex>input{flex:0 0 auto;text-align:center}
+.import-top>.import-col:last-child>.ui-card>div.flex>button{min-height:44px;font-weight:700;border:1px solid var(--accent);color:var(--accent);background:var(--surface)}

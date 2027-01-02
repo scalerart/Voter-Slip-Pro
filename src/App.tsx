@@ -1197,7 +1197,8 @@ export default function App() {
 <div className="import-page">
 <div><h2 className="text-2xl font-bold text-white">{tr("ভোটার PDF Import", "Import Voter PDF")}</h2>
 <p className="text-sm text-slate-400">{tr('ইউনিয়নের পুরো ফোল্ডার অথবা একটি PDF ইম্পোর্ট করুন', 'Import a union folder or a single PDF')}</p></div>
-<div className="import-two">
+<div className="import-two import-top">
+<div className="import-col">
 <section className="ui-card">
 <header className="ui-head"><span className="ui-step">ক</span><h3>পুরো ফোল্ডার ইম্পোর্ট</h3></header>
               <div className="sm:col-span-2 xl:col-span-3 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-teal-500/5 p-4 space-y-3">
@@ -1214,6 +1215,30 @@ export default function App() {
               </div>
 </section>
 <section className="ui-card">
+<header className="ui-head"><span className="ui-step">✎</span><h3>তালিকার তথ্য সংশোধন</h3></header>
+<p className="text-xs text-slate-400">তালিকা বেছে নিন, “একটি PDF ইম্পোর্ট” অংশের ঘরে তথ্য বদলান, তারপর এখানে সংরক্ষণ করুন।</p>
+              <label className="sm:col-span-2 xl:col-span-3 flex flex-col gap-2 text-xs text-slate-300">সম্পাদনার জন্য ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন
+                <select value={selImport || ''} onChange={e=>selectImport(Number(e.target.value))} className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm">
+                  <option value="">তালিকা নির্বাচন করুন</option>
+                  {imports.map((imp:any)=><option key={imp.id} value={imp.id}>{imp.district} / {imp.upazila} / {imp.union_name} / ওয়ার্ড {toBengaliDigits(imp.ward)} / {imp.polling_center || 'কেন্দ্র নেই'} / {imp.gender==='male'?'পুরুষ':'মহিলা'}</option>)}
+                </select>
+              </label>
+              <button disabled={busy || !selImport} onClick={handleUpdateImportMetadata} className="sm:col-span-2 xl:col-span-3 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sm font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-40">
+                জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড / কেন্দ্র / লিঙ্গের পরিবর্তন সংরক্ষণ করুন
+              </button>
+</section>
+<section className="ui-card">
+<header className="ui-head"><span className="ui-step">#</span><h3>সিরিয়াল দিয়ে খুঁজুন</h3></header>
+            <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/70 p-4 space-y-3">
+              <div><h3 className="font-semibold text-white">{tr('ভোটার সিরিয়াল দিয়ে খুঁজুন','Find voter by serial')}</h3><p className="text-xs text-slate-400 mt-1">০১ / ০০১ / ০০০১ / ০০০০০০১—শুরুর শূন্য থাকুক বা না থাকুক, একই সিরিয়াল হিসেবে খোঁজা হবে।</p></div>
+              <div className="flex flex-col sm:flex-row gap-2"><input value={serialQuery} onChange={e=>setSerialQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&handleSerialSearch()} placeholder="যেমন: ০০০১" className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"/><button disabled={serialSearching} onClick={handleSerialSearch} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{serialSearching?'খোঁজা হচ্ছে...':'সিরিয়াল খুঁজুন'}</button></div>
+              {serialResults.length>0 && <div className="space-y-2">{serialResults.map((r:any)=><div key={r.crop_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div><div className="font-semibold text-emerald-300">{tr('সিরিয়াল', 'Serial')}: {toBengaliDigits(r.original_serial)} · {tr('পৃষ্ঠা', 'Page')} {toBengaliDigits(r.page_num)}</div><div className="mt-1 text-xs text-slate-300">{r.district} / {r.upazila} / {r.union_name} / ওয়ার্ড {toBengaliDigits(r.ward)} · {r.polling_center || 'কেন্দ্র উল্লেখ নেই'} · {r.gender==='male'?'পুরুষ':'মহিলা'}</div><div className="mt-1 text-[11px] text-slate-500">{r.file_name}</div></div><div className="flex gap-2"><button onClick={()=>handleSerialPreview(r.crop_id)} className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">{tr('ক্রপ দেখুন', 'View crop')}</button><button onClick={()=>window.api.openInFolder(r.source_path)} className="rounded-lg border border-sky-500/30 px-3 py-2 text-xs text-sky-300">{tr('মূল PDF', 'Source PDF')}</button></div></div>)}</div>}
+              {serialPreview && <div className="rounded-xl border border-emerald-500/20 bg-white p-3"><div className="mb-2 text-xs font-semibold text-slate-700">সিরিয়াল {serialPreview.serial} · পৃষ্ঠা {serialPreview.page_num} · বর্ডার ছাড়া ভোটার ক্রপ</div><img src={serialPreview.data_url} alt={`Serial ${serialPreview.serial}`} className="mx-auto max-h-56 w-full object-contain"/></div>}
+            </div>
+</section>
+</div>
+<div className="import-col">
+<section className="ui-card">
 <header className="ui-head"><span className="ui-step">খ</span><h3>একটি PDF ইম্পোর্ট</h3></header>
 <div className="ui-grid">
               <SuggestionInput tr={tr} label={tr('জেলা', 'District')} listId="district-options" value={district} options={geoOptions.district} onChange={setDistrict} placeholder={tr('জেলা নির্বাচন বা লিখুন', 'Choose or enter district')} />
@@ -1229,7 +1254,7 @@ export default function App() {
 </div>
               <div className="flex gap-2">
                 <input value={pdfPath} readOnly placeholder="PDF ফাইল..." className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-sm text-slate-400 truncate" />
-                <button onClick={async () => { const p = await window.api.pickPdf(); if (p) setPdfPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm">PDF</button>
+                <button onClick={async () => { const p = await window.api.pickPdf(); if (p) setPdfPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm">PDF ফাইল নির্বাচন করুন</button>
               </div>
               <label className="sm:col-span-2 xl:col-span-3 flex items-center gap-2 text-xs text-slate-400">
                 <input type="checkbox" checked={skipFirstPage} onChange={e => setSkipFirstPage(e.target.checked)} className="accent-emerald-500" />
@@ -1249,6 +1274,7 @@ export default function App() {
                 {busy ? tr('ইম্পোর্ট ও ক্রপ চলছে...', 'Importing and cropping...') : tr('এক ক্লিকে দ্রুত ইম্পোর্ট করুন', 'Import quickly')}
               </button>
 </section>
+</div>
 </div>
 <section className="ui-card">
 <header className="ui-head"><span className="ui-step">✓</span><h3>ইম্পোর্ট করা তালিকা</h3></header>
@@ -1330,30 +1356,6 @@ export default function App() {
               </table>
             </div>
 </section>
-<div className="import-two">
-<section className="ui-card">
-<header className="ui-head"><span className="ui-step">✎</span><h3>তালিকার তথ্য সংশোধন</h3></header>
-<p className="text-xs text-slate-400">তালিকা বেছে নিলে উপরের “একটি PDF ইম্পোর্ট” অংশের ঘরগুলোতে তথ্য বসবে; বদলে সংরক্ষণ করুন।</p>
-              <label className="sm:col-span-2 xl:col-span-3 flex flex-col gap-2 text-xs text-slate-300">সম্পাদনার জন্য ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন
-                <select value={selImport || ''} onChange={e=>selectImport(Number(e.target.value))} className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm">
-                  <option value="">তালিকা নির্বাচন করুন</option>
-                  {imports.map((imp:any)=><option key={imp.id} value={imp.id}>{imp.district} / {imp.upazila} / {imp.union_name} / ওয়ার্ড {toBengaliDigits(imp.ward)} / {imp.polling_center || 'কেন্দ্র নেই'} / {imp.gender==='male'?'পুরুষ':'মহিলা'}</option>)}
-                </select>
-              </label>
-              <button disabled={busy || !selImport} onClick={handleUpdateImportMetadata} className="sm:col-span-2 xl:col-span-3 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sm font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-40">
-                জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড / কেন্দ্র / লিঙ্গের পরিবর্তন সংরক্ষণ করুন
-              </button>
-</section>
-<section className="ui-card">
-<header className="ui-head"><span className="ui-step">#</span><h3>সিরিয়াল দিয়ে খুঁজুন</h3></header>
-            <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/70 p-4 space-y-3">
-              <div><h3 className="font-semibold text-white">{tr('ভোটার সিরিয়াল দিয়ে খুঁজুন','Find voter by serial')}</h3><p className="text-xs text-slate-400 mt-1">০১ / ০০১ / ০০০১ / ০০০০০০১—শুরুর শূন্য থাকুক বা না থাকুক, একই সিরিয়াল হিসেবে খোঁজা হবে।</p></div>
-              <div className="flex flex-col sm:flex-row gap-2"><input value={serialQuery} onChange={e=>setSerialQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&handleSerialSearch()} placeholder="যেমন: ০০০১" className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"/><button disabled={serialSearching} onClick={handleSerialSearch} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{serialSearching?'খোঁজা হচ্ছে...':'সিরিয়াল খুঁজুন'}</button></div>
-              {serialResults.length>0 && <div className="space-y-2">{serialResults.map((r:any)=><div key={r.crop_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div><div className="font-semibold text-emerald-300">{tr('সিরিয়াল', 'Serial')}: {toBengaliDigits(r.original_serial)} · {tr('পৃষ্ঠা', 'Page')} {toBengaliDigits(r.page_num)}</div><div className="mt-1 text-xs text-slate-300">{r.district} / {r.upazila} / {r.union_name} / ওয়ার্ড {toBengaliDigits(r.ward)} · {r.polling_center || 'কেন্দ্র উল্লেখ নেই'} · {r.gender==='male'?'পুরুষ':'মহিলা'}</div><div className="mt-1 text-[11px] text-slate-500">{r.file_name}</div></div><div className="flex gap-2"><button onClick={()=>handleSerialPreview(r.crop_id)} className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">{tr('ক্রপ দেখুন', 'View crop')}</button><button onClick={()=>window.api.openInFolder(r.source_path)} className="rounded-lg border border-sky-500/30 px-3 py-2 text-xs text-sky-300">{tr('মূল PDF', 'Source PDF')}</button></div></div>)}</div>}
-              {serialPreview && <div className="rounded-xl border border-emerald-500/20 bg-white p-3"><div className="mb-2 text-xs font-semibold text-slate-700">সিরিয়াল {serialPreview.serial} · পৃষ্ঠা {serialPreview.page_num} · বর্ডার ছাড়া ভোটার ক্রপ</div><img src={serialPreview.data_url} alt={`Serial ${serialPreview.serial}`} className="mx-auto max-h-56 w-full object-contain"/></div>}
-            </div>
-</section>
-</div>
 </div>
 )}
 
