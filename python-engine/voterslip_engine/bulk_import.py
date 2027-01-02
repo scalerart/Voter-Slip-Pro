@@ -177,6 +177,16 @@ def _ocr_first_page(doc: fitz.Document, page_index: int = 0) -> tuple[str, str]:
         return '\n'.join(lines), method
 
 def _read_first_page_text(pdf_path: Path) -> tuple[str, str]:
+    # Exact glyph decoding first; OCR only when it cannot supply every field.
+    try:
+        from .glyph_decoder import open_decoded, reorder
+        with open_decoded(pdf_path) as decoded:
+            exact = reorder(decoded[0].get_text("text"))
+        meta = parse_first_page_metadata(exact)
+        if "\ue000" not in exact and all(meta.get(k) for k in ("district", "upazila", "union_name", "ward", "gender")):
+            return exact, "pdf-glyph"
+    except Exception:
+        pass
     with fitz.open(pdf_path) as doc:
         if not doc.page_count:
             return '', 'empty'

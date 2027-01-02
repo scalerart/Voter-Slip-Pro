@@ -127,7 +127,14 @@ class HouseWordTests(unittest.TestCase):
 
     def test_detects_legacy_font_map_corruption(self):
         self.assertTrue(house_word._looks_corrupt_pdf_text("Ïভাটার নং: ১২৩"))
+        self.assertTrue(house_word._looks_corrupt_pdf_text("Ïভাটার নং: ৫১০৪১৯০০০০৯৩\nিপতা: Ïহদােয়ত উলËা\nÏপশা: গৃিহনী"))
         self.assertFalse(house_word._looks_corrupt_pdf_text(self.SAMPLE))
+
+    def test_legacy_font_text_fails_safely_without_bengali_ocr(self):
+        raw = "Ïভাটার নং: ৫১০৪১৯০০০০৯৩\nিপতা: Ïহদােয়ত উলËা"
+        with self.assertRaisesRegex(RuntimeError, "ben.traineddata"):
+            house_word._require_ocr_for_corrupt_text(raw, False)
+        house_word._require_ocr_for_corrupt_text(raw, True)
 
     def test_low_confidence_ocr_is_flagged_for_manual_source_review(self):
         row = house_word._parse_record(self.SAMPLE, "০০০১")
@@ -315,10 +322,10 @@ class HouseWordTests(unittest.TestCase):
             self.assertEqual(result["total_voters"], 869)
             self.assertEqual(result["needs_attention"], 869)
             self.assertEqual(result["unverified_records_included"], 869)
-            self.assertFalse(result["manual_verification_required"])
+            self.assertTrue(result["manual_verification_required"])
             from docx import Document
             document = Document(output)
-            self.assertEqual(sum(len(table.rows)-1 for table in document.tables), 869)
+            self.assertEqual(sum(len(table.rows)-1 for table in document.tables[1:]), 869)
 
     def test_save_record_accepts_twelve_digit_voter_number(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -390,8 +397,8 @@ class HouseWordTests(unittest.TestCase):
             from docx import Document
             document = Document(output)
             self.assertTrue(any("রহিম উদ্দিন বেপারীর বাড়ী" in p.text for p in document.paragraphs))
-            self.assertEqual(len(document.tables), 1)
-            self.assertEqual(len(document.tables[0].rows), 2)
+            self.assertEqual(len(document.tables), 2)
+            self.assertEqual(len(document.tables[0].rows), 3)
 
 
 if __name__ == "__main__":

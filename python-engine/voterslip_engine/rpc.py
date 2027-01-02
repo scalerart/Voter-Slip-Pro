@@ -64,7 +64,7 @@ def handle_request(method: str, params: dict):
                     raise RuntimeError("Word export extraction stopped before all voter records were processed")
                 cursor = next_cursor
         result = export_house_word(params.get("output_path", ""), selected_ids or None)
-        result["manual_verification_required"] = False
+        # Preserve the exporter QA result; never overwrite review warnings.
         return result
 
     if method == "get_settings":

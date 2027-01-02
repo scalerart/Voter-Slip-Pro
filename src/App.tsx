@@ -294,7 +294,10 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       } while (extraction?.has_more);
       setStatus({ type: 'ok', text: 'তথ্য সংগ্রহ সম্পন্ন। Word ফাইল তৈরি হচ্ছে...' });
       const result = await window.api.rpc('export_house_word', { output_path: output, import_ids: scopedIds, extraction_complete: true });
-      setStatus({ type: 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.`, filePath: result.output_path });
+      const reviewMessage = result.source_review_recommended
+        ? ' সতর্কতা: কিছু রেকর্ডে মূল PDF দেখে পুনরায় যাচাই প্রয়োজন; স্বয়ংক্রিয় পরীক্ষা বানানের সত্যতা নিশ্চিত করে না।'
+        : ' কাঠামোগত পরীক্ষা সম্পন্ন; তবুও OCR বানানের শতভাগ নিশ্চয়তা নয়।';
+      setStatus({ type: result.source_review_recommended ? 'warn' : 'ok', text: `${result.total_houses}টি বাড়ি ও ${result.total_voters} জন ভোটার নিয়ে Word তৈরি হয়েছে। অটো-চেক সম্পূর্ণ: ${result.auto_checked}, সতর্কতা: ${result.needs_attention}, অসম্পূর্ণ: ${result.incomplete_records}, সম্ভাব্য ডুপ্লিকেট: ${result.duplicate_voter_numbers}.${reviewMessage}`, filePath: result.output_path });
       await window.api.openInFolder(result.output_path);
       await loadRecords();
     } catch (error: any) {
@@ -343,7 +346,7 @@ function HouseWordExport({ imports, tr, setStatus, busy, setBusy }: {
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">{tr('স্বয়ংক্রিয়ভাবে সংগৃহীত তথ্য · প্রয়োজনে সম্পাদনা', 'Automatically extracted data · edit if needed')}</h3><input value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} placeholder={tr("সিরিয়াল / নাম / বাড়ি খুঁজুন", "Search serial / name / house")} className="w-full sm:w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"/></div>
       {loadingRecords ? <p className="p-6 text-center text-slate-400">{tr('লোড হচ্ছে...', 'Loading...')}</p> : !visible.length ? <p className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো রেকর্ড নেই। প্রথমে তথ্য সংগ্রহ করুন।', 'No records yet. Extract the data first.')}</p> : <div className="space-y-3">
         {visible.map(row=><div key={row.id} className={`rounded-xl border p-3 ${row.verified ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/20 bg-slate-950/70'}`}>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-text' ? 'PDF Text Layer' : `${row.source_type.includes('crop-recovery') ? 'Focused OCR recovery' : row.source_type.includes('cached-ocr') ? 'Cached Bengali OCR' : 'Bengali OCR'} · গঠনগত স্কোর ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="text-xs text-slate-400">সিরিয়াল {row.serial || '—'} · {row.file_name} · পৃষ্ঠা {row.page_num || '—'} · {row.source_type === 'pdf-glyph' ? 'PDF থেকে হুবহু' : row.source_type === 'pdf-text' ? 'PDF Text Layer' : `${row.source_type.includes('crop-recovery') ? 'Focused OCR recovery' : row.source_type.includes('cached-ocr') ? 'Cached Bengali OCR' : 'Bengali OCR'} · গঠনগত স্কোর ${row.confidence}%`}</div><span className={`rounded-full px-2 py-1 text-[10px] ${row.verified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{row.verified ? 'অটো-চেক সম্পূর্ণ' : 'স্বয়ংক্রিয় সতর্কতা'}</span></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
             {fields.map(([key,label])=><label key={key} className="flex flex-col gap-1 text-[11px] text-slate-400">{label}<input value={row[key] || ''} onChange={e=>patchRecord(row.id,key,e.target.value)} className="min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"/></label>)}
           </div>
@@ -420,6 +423,7 @@ export default function App() {
   const [sloganTop, setSloganTop] = useState('');
   const [electionTitle, setElectionTitle] = useState('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
   const [areaName, setAreaName] = useState('');
+  const [designStyle, setDesignStyle] = useState('style:classic');
   const [partyLine, setPartyLine] = useState('স্বতন্ত্র / দলীয় মনোনীত');
   const [symbolSlogan, setSymbolSlogan] = useState('মার্কায় ভোট দিন');
   const [printerCredit, setPrinterCredit] = useState('');
@@ -712,10 +716,10 @@ export default function App() {
     try {
       await window.api.rpc('save_candidate', {
         ...(editingCandidateId ? { id: editingCandidateId } : {}), name: candName, position: candPos, symbol_name: symbolName,
-        slogan_top: '', election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
+        slogan_top: sloganTop, theme_accent: designStyle, election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
         template_path: templatePath, template_layout: JSON.stringify(templateLayout),
-        election_title: '', area_name: '',
-        party_line: '', symbol_slogan: '', printer_credit: ''
+        election_title: electionTitle, area_name: areaName,
+        party_line: partyLine, symbol_slogan: symbolSlogan, printer_credit: printerCredit
       });
       const wasEditing = !!editingCandidateId;
       setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop('');
@@ -849,7 +853,7 @@ export default function App() {
 
   const startEditCandidate = (c: any) => {
     setEditingCandidateId(c.id); setCandName(c.name || ''); setCandPos(c.position || '');
-    setSymbolName(c.symbol_name || ''); setSloganTop(c.slogan_top || '');
+    setSymbolName(c.symbol_name || ''); setDesignStyle(c.theme_accent === 'style:bw' ? 'style:bw' : 'style:classic'); setSloganTop(c.slogan_top || '');
     setElectionDate(c.election_date || '');
     setElectionTitle(c.election_title || 'আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
     setAreaName(c.area_name || ''); setPartyLine(c.party_line || 'স্বতন্ত্র / দলীয় মনোনীত');
@@ -1504,7 +1508,15 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <button onClick={handleSaveCandidate} className="sm:col-span-2 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-sm text-white">{editingCandidateId ? tr('পরিবর্তন সংরক্ষণ করুন', 'Save changes') : tr('প্রার্থী সেভ করুন', 'Save candidate')}</button>
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+<label className="text-xs text-slate-300">স্লিপের ডিজাইন (ছবি আপলোড না করলে)<select className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={designStyle} onChange={e => setDesignStyle(e.target.value)}><option value="style:bw">সাদা-কালো পোস্টার</option><option value="style:classic">নীল ক্লাসিক</option></select></label>
+<label className="text-xs text-slate-300">তৃতীয় লাইন (যেমন: নির্বাচনে ৯নং ওয়ার্ডের)<input className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={electionTitle} onChange={e => setElectionTitle(e.target.value)} /></label>
+<label className="text-xs text-slate-300">ইউনিয়ন (যেমন: ৬নং কেরোয়া ইউনিয়ন পরিষদ)<input className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={areaName} onChange={e => setAreaName(e.target.value)} /></label>
+<label className="text-xs text-slate-300">সবার উপরের লেখা<input className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={sloganTop} onChange={e => setSloganTop(e.target.value)} /></label>
+<label className="text-xs text-slate-300">মনোনয়ন (ক্লাসিক ডিজাইন)<input className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={partyLine} onChange={e => setPartyLine(e.target.value)} /></label>
+<label className="text-xs text-slate-300">প্রচারে / মুদ্রণে<input className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" value={printerCredit} onChange={e => setPrinterCredit(e.target.value)} /></label>
+</div>
+<button onClick={handleSaveCandidate} className="sm:col-span-2 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-sm text-white">{editingCandidateId ? tr('পরিবর্তন সংরক্ষণ করুন', 'Save changes') : tr('প্রার্থী সেভ করুন', 'Save candidate')}</button>
               {editingCandidateId && <button onClick={() => { setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop(''); setElectionDate(''); setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setElectionTitle('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে'); setAreaName(''); setPartyLine('স্বতন্ত্র / দলীয় মনোনীত'); setSymbolSlogan('মার্কায় ভোট দিন'); setPrinterCredit(''); setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); }} className="sm:col-span-2 text-xs text-slate-400 hover:text-white">সম্পাদনা বাতিল</button>}
             </div>
 

@@ -411,6 +411,12 @@ def generate_slips_pdf(
         # Use stable file paths for repeated static assets. ReportLab hashes every
         # ImageReader's full pixel buffer on every draw; path-based XObjects are cached
         # by filename and avoid repeatedly hashing the same template/photo/symbol.
+        if not template_path:
+            from .builtin_template import BW_LAYOUT, LAYOUT, build_bw, build_template
+            classic = not ("theme_accent" in cand.keys() and cand["theme_accent"] == "style:bw")
+            build, layout = (build_template, LAYOUT) if classic else (build_bw, BW_LAYOUT)
+            template_path = build(cand, _load_bangla_font_path())
+            template_layout = _normalize_template_layout(layout)
         template_reader = template_path if template_path else None
         template_aspect = None
         if template_reader:
@@ -541,9 +547,17 @@ def generate_slips_pdf(
                     py0 = max(0, int(round(page_image.height * float(geometry.get("y", 0)))))
                     px1 = min(page_image.width, int(round(page_image.width * (float(geometry.get("x", 0)) + float(geometry.get("w", 1))))))
                     py1 = min(page_image.height, int(round(page_image.height * (float(geometry.get("y", 0)) + float(geometry.get("h", 1))))))
+                    # Tighten to the real PDF text so every slip prints at a similar size.
+                    rect = source_page.rect
+                    sx, sy = page_image.width / rect.width, page_image.height / rect.height
+                    inside = [wd for wd in source_page.get_text("words")
+                              if wd[3] - wd[1] < 25  # skip the giant watermark
+                              and px0 <= (wd[0] + wd[2]) / 2 * sx < px1 and py0 <= (wd[1] + wd[3]) / 2 * sy < py1]
                     if px1 <= px0 or py1 <= py0:
                         raise ValueError(f"ভোটার {idx + 1}-এর ক্রপ সীমানা ভুল")
                     voter_image = page_image.crop((px0, py0, px1, py1))
+                    if len(inside) >= 6 and not source_page.rotation:
+                        voter_image = _wrap_voter_image(page_image, inside, sx, sy)
                     # Unique temporary JPEG path avoids ReportLab re-hashing every
                     # cropped image's complete RGB buffer before placing it.
                     voter_asset_path = os.path.join(asset_temp_dir.name, f"voter-{idx:08d}.jpg")
@@ -563,6 +577,12 @@ def generate_slips_pdf(
                 h = grid.cell_h
     
                 if template_reader:
+                    # Keep the candidate design's proportions (photo must not stretch).
+                    from reportlab.lib.utils import ImageReader
+                    tw, th = ImageReader(template_reader).getSize()
+                    scale = min(w / tw, h / th)
+                    x, y = x + (w - tw * scale) / 2, y + (h - th * scale) / 2
+                    w, h = tw * scale, th * scale
                     c.drawImage(template_reader, x, y, width=w, height=h, mask='auto')
                     boxes = {}
                     for key, pct in metadata_layout.items():
@@ -574,7 +594,7 @@ def generate_slips_pdf(
                         )
                     voter_x, voter_y, voter_w, voter_h = boxes["voter"]
                     c.drawImage(voter_reader, voter_x, voter_y, width=voter_w, height=voter_h,
-                                preserveAspectRatio=True, anchor='c', mask='auto')
+                                preserveAspectRatio=True, anchor='w', mask='auto')
                     if metadata_mode:
                         voter_image.close()
                     c.setFillColorRGB(0, 0, 0)
@@ -791,3 +811,44 @@ def generate_batch_pdfs(
         "failed": failed,
         "elapsed_sec": round(time.perf_counter() - t0, 2)
     }
+
+
+def _wrap_voter_image(page_image, words, sx, sy, max_pt=250.0):
+    """Rebuild a voter block from the PDF's own pixels, moving overflow words to a new line."""
+    lines = []
+    for wd in sorted(words, key=lambda w: (w[1] + w[3]) / 2):
+        mid = (wd[1] + wd[3]) / 2
+        if not lines or mid - lines[-1][0] > 4:
+            lines.append((mid, []))
+        lines[-1][1].append(wd)
+    # Light watermark becomes white; text stays.
+    page_image = page_image.convert("L").point(lambda v: 255 if v > 170 else v)
+    mids = [m for m, _ in lines]
+    pitch = min((b - a for a, b in zip(mids, mids[1:])), default=12.0)
+
+    def cut(y_pt, x0, x1):
+        """Row with the least ink near y_pt, so no letter or mark is sliced."""
+        lo, hi = int((y_pt - pitch * 0.2) * sy), int((y_pt + pitch * 0.2) * sy) + 1
+        ink = lambda y: sum(page_image.crop((x0, y, x1, y + 1)).histogram()[:128])
+        return min(range(lo, hi), key=lambda y: (ink(y), abs(y - y_pt * sy)))
+
+    parts = []
+    for _mid, line in lines:
+        line.sort(key=lambda w: w[0])
+        x0, x1 = int((line[0][0] - 1) * sx), int((line[-1][2] + 1) * sx) + 1
+        top, bottom = cut(_mid - pitch / 2, x0, x1), cut(_mid + pitch / 2, x0, x1)
+        chunk = [line[0]]
+        for wd in line[1:] + [None]:
+            if wd is None or wd[2] - chunk[0][0] > max_pt:
+                parts.append(page_image.crop((int((chunk[0][0] - 1) * sx), top,
+                                              int((chunk[-1][2] + 1) * sx) + 1, bottom)))
+                chunk = []
+            if wd is not None:
+                chunk.append(wd)
+    width = max(max(p.width for p in parts), int(max_pt * sx))
+    out = Image.new("RGB", (width, sum(p.height for p in parts)), "white")
+    y = 0
+    for part in parts:
+        out.paste(part, (0, y))
+        y += part.height
+    return out

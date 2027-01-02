@@ -13,7 +13,7 @@ from pathlib import Path
 
 import fitz
 from docx import Document
-from docx.shared import Cm, Pt, RGBColor
+from docx.shared import Cm, Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -21,6 +21,7 @@ from docx.oxml.ns import qn
 
 from .db import get_conn
 from .digits import bengali_digits
+from .glyph_decoder import parse_pdf
 
 FIELDS = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address", "house_name")
 LABELS = {
@@ -41,11 +42,37 @@ def _clean(value: str) -> str:
 
 
 def _looks_corrupt_pdf_text(value: str) -> bool:
-    """Detect legacy embedded-font mojibake that is non-empty but unusable."""
+    """Detect common legacy Bijoy/ANSI font-map output before parsing Bengali fields.
+
+    Election Commission PDFs can contain a non-empty text layer whose glyphs are
+    mapped to Latin-1/extended characters (for example ``Ïভাটার``). Treating that
+    text as Unicode Bengali silently produces bad names and addresses, so route
+    it to Bengali OCR instead of accepting it as a valid text layer.
+    """
     text = str(value or "")
-    # The uploaded Bangladesh voter-list PDF uses a legacy embedded font map;
-    # PyMuPDF emits Latin symbols such as Ï/Ú in place of Bengali glyphs.
-    return any(char in text for char in ("Ï", "Ú", "Ð", "Ø", "Þ", "Ý"))
+    if not text.strip():
+        return False
+    if len(re.findall(r"(?<![\u0980-\u09FF])[\u09BE-\u09CD]", text)) >= 1:
+        return True
+    high_confidence_markers = ("Ï", "Ú", "Ð", "Ø", "Þ", "Ý")
+    if any(char in text for char in high_confidence_markers):
+        return True
+    legacy_markers = ("ƣ", "ƀ", "Ɓ", "ƃ", "Ƅ", "Ɔ", "Ō", "Ň", "ĺ", "ý", "ĥ", "Ĵ", "Ű", "Ŕ", "Ŗ")
+    marker_count = sum(text.count(char) for char in legacy_markers)
+    bengali_count = sum("\u0980" <= char <= "\u09ff" for char in text)
+    # A small number of extended glyphs may legitimately appear in unrelated
+    # text. Require repeated markers or a meaningful marker-to-Bengali ratio.
+    return marker_count >= 3 or (marker_count >= 2 and marker_count / max(1, bengali_count) >= 0.015)
+
+
+def _require_ocr_for_corrupt_text(raw_text: str, ocr_available: bool) -> None:
+    """Fail safely rather than persist garbled voter fields when OCR is absent."""
+    if _looks_corrupt_pdf_text(raw_text) and not ocr_available:
+        raise RuntimeError(
+            "এই PDF-এর বাংলা text layer legacy font encoding-এ আছে; সরাসরি পড়লে নাম/ঠিকানা বিকৃত হবে। "
+            "বাংলা OCR চালু করতে Tesseract এবং ben.traineddata ইনস্টল/বান্ডেল করুন, "
+            "তারপর একই তালিকার তথ্য সংগ্রহ আবার চালান। কোনো বিকৃত তথ্য সংরক্ষণ করা হয়নি।"
+        )
 
 
 _HOUSE_NUMBER_ONLY = re.compile(
@@ -396,14 +423,32 @@ def _ocr_words_in_rect(words: list[dict], rect: fitz.Rect) -> tuple[str, float]:
 
 
 def _ocr_crop_text(page: fitz.Page, rect: fitz.Rect, psm: int = 6) -> tuple[str, float]:
-    """Run focused OCR on a single voter cell only when page OCR is incomplete."""
+    """Run enhanced 300-dpi focused OCR on one voter cell when page OCR is incomplete."""
     binary = shutil.which("tesseract")
     if not binary:
         return "", 0.0
-    pix = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), clip=rect, alpha=False, annots=False)
+    # Render the voter cell at 300 dpi and normalize contrast/sharpness before
+    # OCR. This improves faint Bengali matras and small digits on scanned PDFs.
+    # The original PDF remains the source of truth; enhancement never edits it.
+    pix = page.get_pixmap(matrix=fitz.Matrix(4.17, 4.17), clip=rect, alpha=False, annots=False)
+    png_bytes = pix.tobytes("png")
+    try:
+        from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+        import io
+        with Image.open(io.BytesIO(png_bytes)) as source_image:
+            image = ImageOps.grayscale(source_image)
+            image = ImageOps.autocontrast(image, cutoff=0.5)
+            image = ImageEnhance.Contrast(image).enhance(1.15)
+            image = image.filter(ImageFilter.UnsharpMask(radius=1.1, percent=125, threshold=3))
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG", optimize=True)
+            png_bytes = buffer.getvalue()
+    except Exception:
+        # OCR still proceeds with the high-resolution unmodified render.
+        pass
     proc = subprocess.run(
-        [binary, "stdin", "stdout", "-l", "ben+eng", "--psm", str(psm), "tsv"],
-        input=pix.tobytes("png"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45,
+        [binary, "stdin", "stdout", "-l", "ben+eng", "--oem", "1", "--psm", str(psm), "tsv"],
+        input=png_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
     )
     if proc.returncode != 0:
         return "", 0.0
@@ -431,6 +476,11 @@ def _ocr_crop_text(page: fitz.Page, rect: fitz.Rect, psm: int = 6) -> tuple[str,
 
 def _digits(value: str) -> str:
     return re.sub(r"[^0-9]", "", str(value or "").translate(BN_DIGITS))
+
+
+def _serial_sort_value(value: str) -> int | None:
+    normalized = _digits(value)
+    return int(normalized) if normalized else None
 
 
 def _valid_date(value: str) -> bool:
@@ -562,6 +612,7 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
             # A damaged cache entry must trigger OCR again, not abort the job.
             continue
     new_ocr_cache: dict[tuple[int, int], list[dict]] = {}
+    decoded: dict[str, dict] = {}
     required_fields = ("name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
     try:
         for row in rows:
@@ -594,10 +645,24 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                 rect = bounds
             raw = page.get_text("text", clip=rect, sort=True).strip()
             fallback_serial = str(row["original_serial"] or "")
+            # Verified glyph decoding overrides both the broken text layer and OCR.
+            if source not in decoded:
+                try:
+                    decoded[source] = parse_pdf(source)
+                except Exception:
+                    decoded[source] = {}
+            exact = decoded[source].get(_digits(fallback_serial).zfill(4).translate(EN_TO_BN))
             if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", raw):
                 skipped += 1
                 continue
+            cache_key = (int(row["import_id"]), int(row["page_num"]))
             text_is_corrupt = _looks_corrupt_pdf_text(raw)
+            # Never store mojibake as if it were voter data. The packaged Windows
+            # runtime supplies Tesseract + Bengali traineddata; if that runtime is
+            # missing, stop with an actionable error instead of creating blank or
+            # corrupted voter records.
+            if not exact:
+                _require_ocr_for_corrupt_text(raw, tesseract_available or cache_key in cached_ocr)
             text_parsed = _parse_record(raw, fallback_serial) if not text_is_corrupt else {field: "" for field in FIELDS}
             parsed = dict(text_parsed)
             confidence = 100.0 if raw and not text_is_corrupt else 0.0
@@ -605,7 +670,7 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
             ocr_raw = ""
 
             cache_key = (int(row["import_id"]), page_index + 1)
-            can_ocr = tesseract_available or cache_key in cached_ocr
+            can_ocr = not exact and (tesseract_available or cache_key in cached_ocr)
             if can_ocr and (text_is_corrupt or not all(_clean(text_parsed.get(f, "")) for f in required_fields)):
                 key = (source, page_index)
                 if key not in ocr_pages:
@@ -651,7 +716,7 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                 )
                 if needs_crop_retry and tesseract_available:
                     crop_candidates = []
-                    for crop_psm in (6, 11):
+                    for crop_psm in (6, 11, 4):
                         crop_text, crop_conf = _ocr_crop_text(page, rect, psm=crop_psm)
                         crop_ocr_runs += 1
                         if not crop_text.strip():
@@ -667,8 +732,9 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                         crop_parsed["house_name"] = _house_from_address(crop_parsed.get("address", "")) or _clean(crop_parsed.get("house_name", ""))
                         crop_score, crop_warnings = _quality(crop_parsed, crop_conf, "tesseract-crop")
                         crop_candidates.append((crop_score, crop_conf, crop_parsed, crop_text, crop_warnings))
-                        # PSM 11 is a recovery layout; do not run it if PSM 6
-                        # already produced a structurally complete candidate.
+                        # PSM 11 handles sparse layouts; PSM 4 is a final
+                        # column-oriented recovery pass for tightly packed voter cells.
+                        # Stop only when all required fields pass structural checks.
                         if crop_score >= 90 and not crop_warnings:
                             break
                     if crop_candidates:
@@ -680,6 +746,10 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                             confidence = crop_conf
                             ocr_raw = (ocr_raw + "\n[FOCUSED OCR]\n" + crop_text).strip()
                             source_type += "+crop-recovery"
+
+            if exact:
+                parsed = dict(exact)
+                confidence, source_type = 100.0, "pdf-glyph"
 
             if source_type == "cancelled":
                 continue
@@ -880,6 +950,17 @@ def save_record(params: dict) -> dict:
     return {"saved": True, "id": record_id, "verified": bool(verified)}
 
 
+def _apply_house_aliases(record: dict) -> dict:
+    """Grouping/heading only. The address and other voter fields are never changed."""
+    import unicodedata
+    nfc = lambda v: unicodedata.normalize("NFC", v)
+    name = nfc(str(record.get("house_name") or ""))
+    original = name
+    for pattern, target in json.loads(Path(__file__).with_name("house_aliases.json").read_text(encoding="utf-8")):
+        name = re.sub(nfc(pattern), nfc(target), name)
+    return record if name == original else {**record, "house_name": name.strip()}
+
+
 def export_house_word(output_path: str, import_ids: list[int] | None = None) -> dict:
     destination = os.path.abspath(os.path.expanduser(output_path))
     if not destination.lower().endswith(".docx"):
@@ -887,9 +968,11 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     records = get_records(import_ids)
     if not records:
         raise ValueError("Word তৈরির জন্য কোনো ভোটার রেকর্ড নেই")
-    # Export is never blocked by a manual-verification flag. Missing fields are
-    # printed as an explicit placeholder; the generated report states the
-    # machine-check limitations so incomplete OCR is not presented as fact.
+    # Large imports must remain batch-exportable. Export is not blocked for
+    # tens of thousands of records, but every structural issue is reported and
+    # the caller is told whether source review is recommended. `verified` means
+    # structural/automatic checks only, never proof that Bengali spelling is
+    # factually correct against the source PDF.
     unverified = [r for r in records if not int(r.get("verified", 0) or 0)]
     missing = [
         r for r in records
@@ -900,7 +983,7 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     # Merge minor OCR/spelling variants into one household. Locality remains part
     # of the key, numbered houses are keyed by their actual number, and unknown
     # houses remain separate to prevent accidental mass-merging.
-    grouped = _group_house_records(records)
+    grouped = _group_house_records([_apply_house_aliases(r) for r in records])
 
     voter_numbers = defaultdict(list)
     for record in records:
@@ -909,6 +992,11 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
             voter_numbers[number].append(record)
     duplicates = [items for items in voter_numbers.values() if len(items) > 1]
     duplicate_count = sum(len(items) - 1 for items in duplicates)
+    serial_values = [
+        _serial_sort_value(record.get("serial", "")) for record in records
+        if _serial_sort_value(record.get("serial", "")) is not None
+    ]
+    duplicate_serial_count = len(serial_values) - len(set(serial_values))
 
     def sort_bengali(value: str):
         # Bengali Unicode collation approximation, deterministic for equal prefixes.
@@ -917,128 +1005,121 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         normalized = __import__("unicodedata").normalize("NFC", value)
         return tuple(rank.get(ch, 1000 + ord(ch)) for ch in normalized if ch not in " -_")
 
+    font = "Nirmala UI"
     doc = Document()
-    section = doc.sections[0]
-    section.page_width, section.page_height = Cm(21), Cm(29.7)
-    section.top_margin, section.bottom_margin = Cm(1.3), Cm(1.3)
-    section.left_margin, section.right_margin = Cm(1.0), Cm(1.0)
-    section.header_distance = Cm(0.5)
-    section.footer_distance = Cm(0.5)
+    sec = doc.sections[0]
+    sec.orientation = 0
+    sec.page_width, sec.page_height = Inches(8.27), Inches(11.69)
+    for side in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
+        setattr(sec, side, Inches(0.4))
 
-    def set_font(run, size=7, bold=False):
-        run.font.name = "Noto Sans Bengali"
-        run.font.size = Pt(size)
-        run.bold = bold
+    def flag(parent, tag, **attrs):
+        node = OxmlElement("w:" + tag)
+        for k, v in attrs.items():
+            node.set(qn("w:" + k), str(v))
+        parent.append(node)
+        return node
+
+    def write(par, text, size, bold=False, color=None):
+        run = par.add_run(text)
+        run.font.size, run.bold, run.font.name = Pt(size), bold, font
         rpr = run._element.get_or_add_rPr()
-        rfonts = rpr.rFonts
-        if rfonts is None:
-            rfonts = OxmlElement("w:rFonts")
-            rpr.insert(0, rfonts)
-        for key in ("ascii", "hAnsi", "eastAsia", "cs"):
-            rfonts.set(qn("w:" + key), "Noto Sans Bengali")
+        for k in ("ascii", "hAnsi", "eastAsia", "cs"):
+            rpr.rFonts.set(qn("w:" + k), font)
+        flag(rpr, "szCs", val=int(size * 2))
+        if bold:
+            flag(rpr, "bCs")
+        if color:
+            run.font.color.rgb = RGBColor.from_string(color)
 
-    title = doc.add_paragraph()
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_font(title.add_run("বাড়িভিত্তিক পূর্ণাঙ্গ ভোটার তালিকা"), 16, True)
-    subtitle = doc.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_font(subtitle.add_run(f"মোট ভোটার: {len(records)} জন  |  মোট বাড়ি: {len(grouped)}টি"), 9, True)
+    def para(text, size, bold=False, color="0F3D5E", center=False, keep=False):
+        p = doc.add_paragraph()
+        p.paragraph_format.keep_with_next = keep
+        if center:
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        write(p, text, size, bold, color)
+        return p
+
+    def table(headers, rows, widths, centered, size, border, total=False):
+        t = doc.add_table(rows=1 + len(rows), cols=len(headers))
+        t.alignment, t.autofit = WD_TABLE_ALIGNMENT.CENTER, False
+        borders = flag(t._tbl.tblPr, "tblBorders")
+        for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            flag(borders, edge, val="single", sz=4, color=border)
+        for col, w in zip(t._tbl.tblGrid, widths):
+            col.set(qn("w:w"), str(int(w * 1440)))
+        for i, (row, values) in enumerate(zip(t.rows, [headers] + rows)):
+            trpr = row._tr.get_or_add_trPr()
+            flag(trpr, "cantSplit")
+            if i == 0:
+                flag(trpr, "tblHeader")
+            last = total and i == len(rows)
+            fill = "1E4E79" if i == 0 else "E2E8F0" if last else "F8FAFC" if i % 2 == 0 else "FFFFFF"
+            for j, (cell, value) in enumerate(zip(row.cells, values)):
+                cell.width = Inches(widths[j])
+                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+                flag(cell._tc.get_or_add_tcPr(), "shd", val="clear", fill=fill)
+                p = cell.paragraphs[0]
+                p.paragraph_format.space_after = Pt(0)
+                if i == 0 or j in centered:
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                write(p, value, size, i == 0 or last, "FFFFFF" if i == 0 else None)
+
+    def bn(n):
+        return str(n).translate(EN_TO_BN)
+
+    def serial_key(r):
+        return _serial_sort_value(r.get("serial", "")) or 0
+
+    houses = []
+    for label, members in grouped:
+        names = [str(r.get("house_name") or "").strip() for r in members]
+        names = [n for n in names if n]
+        if names and not _house_number_key(members[0].get("address", "")):
+            label = max(names, key=names.count)
+        houses.append((label, sorted(members, key=serial_key)))
+    houses.sort(key=lambda h: sort_bengali(h[0]))
+
+    first = records[0]
+    gender = str(first.get("gender") or "").strip()
+    kind = "মহিলা " if gender.lower() in ("female", "মহিলা") else "পুরুষ " if gender.lower() in ("male", "পুরুষ") else ""
+    para(f"{kind}ভোটার তালিকা — বাড়ির নাম অনুযায়ী সাজানো (মোট {bn(len(records))} জন ভোটার)", 16, True, center=True)
+    info = []
+    for key, title_ in (("district", "জেলা"), ("upazila", "উপজেলা"), ("union_name", "ইউনিয়ন"), ("ward", "ওয়ার্ড নং"), ("voter_area", "ভোটার এলাকা")):
+        values = {str(r.get(key) or "").strip() for r in records} - {""}
+        if len(values) == 1:
+            info.append(f"{title_}: {values.pop()}")
+    para("  |  ".join(info), 10, color="475569", center=True)
+    para("এক নজরে বাড়ি অনুযায়ী ভোটার সংখ্যা (বাংলা বর্ণানুক্রমে)", 12, True, keep=True)
+    summary = [[bn(i), h, f"{bn(len(m))} জন"] for i, (h, m) in enumerate(houses, 1)]
+    summary.append(["", "সর্বমোট", f"{bn(len(records))} জন"])
+    table(["ক্রম", "বাড়ির নাম", "ভোটার সংখ্যা"], summary, [0.8, 5.0, 1.5], {0, 2}, 9.5, "94A3B8", total=True)
+    doc.add_page_break()
 
     headers = ["ক্রমিক নং", "নাম", "ভোটার নং", "পিতা", "মাতা", "পেশা", "জন্ম তারিখ", "ঠিকানা"]
-    widths = [Cm(1.0), Cm(2.55), Cm(2.35), Cm(2.25), Cm(2.15), Cm(1.45), Cm(1.5), Cm(4.75)]
-
-    def cell_text(cell, text, bold=False, size=6.5, align=WD_ALIGN_PARAGRAPH.LEFT):
-        cell.text = ""
-        para = cell.paragraphs[0]
-        para.alignment = align
-        para.paragraph_format.space_before = Pt(0)
-        para.paragraph_format.space_after = Pt(0)
-        para.paragraph_format.line_spacing = 1.0
-        run = para.add_run(str(text or "—"))
-        set_font(run, size, bold)
-        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-        tcpr = cell._tc.get_or_add_tcPr()
-        margins = OxmlElement("w:tcMar")
-        for side, val in (("top", 40), ("start", 45), ("bottom", 40), ("end", 45)):
-            node = OxmlElement("w:" + side)
-            node.set(qn("w:w"), str(val))
-            node.set(qn("w:type"), "dxa")
-            margins.append(node)
-        tcpr.append(margins)
-
-    for house, group_members in sorted(grouped, key=lambda item: sort_bengali(item[0])):
-        members = sorted(group_members, key=lambda r: (
-            int(re.sub(r"[^0-9]", "", str(r["serial"]).translate(BN_DIGITS)) or 0),
-            str(r["serial"])
-        ))
-        heading = doc.add_paragraph()
-        heading.paragraph_format.space_before = Pt(7)
-        heading.paragraph_format.space_after = Pt(2)
-        heading.paragraph_format.keep_with_next = True
-        first_record = members[0]
-        district = _clean(first_record.get("district", ""))
-        upazila = _clean(first_record.get("upazila", ""))
-        union_name = _clean(first_record.get("union_name", ""))
-        ward = _clean(first_record.get("ward", ""))
-        location = " / ".join(part for part in (district, upazila, union_name, f"ওয়ার্ড {bengali_digits(ward)}" if ward else "") if part)
-        set_font(heading.add_run(f"বাড়ির নাম/নম্বর: {house}  |  মোট ভোটার: {len(members)} জন"), 9, True)
-        if location:
-            location_line = doc.add_paragraph()
-            location_line.paragraph_format.space_after = Pt(1)
-            set_font(location_line.add_run(f"এলাকা: {location}"), 7, False)
-        table = doc.add_table(rows=1, cols=8)
-        table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        table.autofit = False
-        table.style = "Table Grid"
-        for idx, label in enumerate(headers):
-            table.columns[idx].width = widths[idx]
-            table.rows[0].cells[idx].width = widths[idx]
-            cell_text(table.rows[0].cells[idx], label, True, 6.5, WD_ALIGN_PARAGRAPH.CENTER)
-            shd = OxmlElement("w:shd")
-            shd.set(qn("w:fill"), "DCE8F2")
-            table.rows[0].cells[idx]._tc.get_or_add_tcPr().append(shd)
-        trpr = table.rows[0]._tr.get_or_add_trPr()
-        repeat = OxmlElement("w:tblHeader")
-        repeat.set(qn("w:val"), "true")
-        trpr.append(repeat)
-        for rec in members:
-            cells = table.add_row().cells
-            vals = [rec.get("serial") or "তথ্য পাওয়া যায়নি", rec.get("name") or "তথ্য পাওয়া যায়নি",
-                    rec.get("voter_no") or "তথ্য পাওয়া যায়নি", rec.get("father") or "তথ্য পাওয়া যায়নি",
-                    rec.get("mother") or "তথ্য পাওয়া যায়নি", rec.get("occupation") or "তথ্য পাওয়া যায়নি",
-                    rec.get("birth_date") or "তথ্য পাওয়া যায়নি", rec.get("address") or "তথ্য পাওয়া যায়নি"]
-            for idx, val in enumerate(vals):
-                table.columns[idx].width = widths[idx]
-                cells[idx].width = widths[idx]
-                align = WD_ALIGN_PARAGRAPH.CENTER if idx in (0, 2, 6) else WD_ALIGN_PARAGRAPH.LEFT
-                cell_text(cells[idx], val, False, 7.0, align)
-            row_properties = table.rows[-1]._tr.get_or_add_trPr()
-            row_properties.append(OxmlElement("w:cantSplit"))
-
-    quality_note = doc.add_paragraph()
-    quality_note.paragraph_format.space_before = Pt(8)
-    quality_note.paragraph_format.keep_together = True
-    set_font(quality_note.add_run(
-        f"স্বয়ংক্রিয় মান-পরীক্ষা: {len(records) - len(unverified)}টি কাঠামোগতভাবে সম্পূর্ণ; "
-        f"{len(unverified)}টি রেকর্ডে সতর্কতা; অসম্পূর্ণ ক্ষেত্র {len(missing)}টি; "
-        f"সম্ভাব্য ডুপ্লিকেট ভোটার নম্বর {duplicate_count}টি। "
-        "OCR-ভিত্তিক নাম/নম্বর শতভাগ নির্ভুলতার নিশ্চয়তা নয়; কোনো তথ্য না পাওয়া গেলে তা অনুমান করে পূরণ করা হয়নি।"
-    ), 7, False)
-
-    # Page number footer keeps multi-page voter registers easy to collate after printing.
-    for section in doc.sections:
-        footer = section.footer.paragraphs[0]
-        footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        set_font(footer.add_run("ভোটার তালিকা  |  পৃষ্ঠা "), 7, False)
-        page_field = OxmlElement("w:fldSimple")
-        page_field.set(qn("w:instr"), "PAGE")
-        footer._p.append(page_field)
+    keys = ("serial", "name", "voter_no", "father", "mother", "occupation", "birth_date", "address")
+    expected = []
+    for i, (house, members) in enumerate(houses, 1):
+        para(f"{bn(i)}. বাড়ির নাম: {house} (মোট ভোটার: {bn(len(members))} জন)", 11.5, True, keep=True)
+        rows = [[str(r.get(k) or "").strip() or "যাচাই প্রয়োজন" for k in keys] for r in members]
+        expected += rows
+        table(headers, rows, [0.5, 1.1, 1.05, 1.0, 1.0, 0.6, 0.82, 1.4], {0, 2, 5, 6}, 7.5, "CBD5E1")
 
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     temp = destination + ".tmp.docx"
     doc.save(temp)
+    # audit: every field in the saved file must equal the stored record
+    actual = [[c.text for c in row.cells] for t in Document(temp).tables[1:] for row in t.rows[1:]]
+    if actual != expected:
+        os.remove(temp)
+        raise RuntimeError("Word অডিট ব্যর্থ: ফাইলের তথ্য সংরক্ষিত রেকর্ডের সাথে মেলেনি")
     os.replace(temp, destination)
+    review_recommended = bool(unverified or missing or duplicate_count or duplicate_serial_count)
     return {"output_path": destination, "total_voters": len(records), "total_houses": len(grouped),
             "auto_checked": len(records) - len(unverified), "needs_attention": len(unverified),
             "incomplete_records": len(missing), "duplicate_voter_numbers": duplicate_count,
-            "manual_verification_required": False, "unverified_records_included": len(unverified)}
+            "manual_verification_required": review_recommended,
+            "source_review_recommended": review_recommended,
+            "unverified_records_included": len(unverified),
+            "duplicate_serial_numbers": duplicate_serial_count,
+            "automated_checks_are_not_factual_verification": True}

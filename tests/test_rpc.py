@@ -40,11 +40,12 @@ class CandidateRpcTests(unittest.TestCase):
         self.assertIsNone(kwargs["voter_area_override"])
         self.assertIsNone(kwargs["ward_override"])
 
-    def test_word_export_runs_idempotent_extraction_and_does_not_require_manual_verification(self):
+    def test_word_export_preserves_manual_review_warning_from_exporter(self):
         calls = []
         expected = {"output_path": "out.docx", "total_voters": 869,
                     "total_houses": 43, "auto_checked": 0, "needs_attention": 869,
-                    "incomplete_records": 0, "duplicate_voter_numbers": 0}
+                    "incomplete_records": 0, "duplicate_voter_numbers": 0,
+                    "manual_verification_required": True}
         def fake_extract(ids, force=False, after_crop_id=0, batch_size=120):
             calls.append(("extract", ids, force, after_crop_id, batch_size))
             return {"processed": 0, "inserted": 0, "last_crop_id": 99, "has_more": False}
@@ -59,7 +60,7 @@ class CandidateRpcTests(unittest.TestCase):
         self.assertEqual(calls, [("extract", [4, 5], False, 0, 30), ("export", "out.docx", [4, 5])])
         self.assertEqual(result["total_voters"], 869)
         self.assertEqual(result["needs_attention"], 869)
-        self.assertFalse(result["manual_verification_required"])
+        self.assertTrue(result["manual_verification_required"])
 
     def test_word_export_skips_duplicate_scan_when_ui_confirms_extraction_complete(self):
         with patch.object(rpc, "extract_house_records") as mocked_extract, \

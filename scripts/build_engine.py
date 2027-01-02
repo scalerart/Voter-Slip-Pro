@@ -49,8 +49,11 @@ args = [
     "--collect-all=lxml",
     "--hidden-import=docx",
     "--hidden-import=fitz",
+    "--collect-submodules=fontTools",
     "--hidden-import=reportlab.pdfbase._fontdata",
     f"--add-data={ENGINE / 'voterslip_engine' / 'fonts'}{';' if sys.platform == 'win32' else ':'}voterslip_engine/fonts",
+    f"--add-data={ENGINE / 'voterslip_engine' / 'house_aliases.json'}{';' if sys.platform == 'win32' else ':'}voterslip_engine",
+    f"--add-data={ENGINE / 'voterslip_engine' / 'glyph_map.json'}{';' if sys.platform == 'win32' else ':'}voterslip_engine",
 ]
 run(args)
 if not expected.is_file():
