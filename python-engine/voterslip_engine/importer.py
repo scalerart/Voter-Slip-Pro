@@ -40,16 +40,16 @@ def _save_borderless_voter_crop(
         band_x = max(14, int(image.width * 0.04))
         # Remove only near-edge rules that span almost the full crop width/height.
         for y in range(min(band_y, image.height)):
-            if sum(px[x, y] < 225 for x in range(image.width)) / image.width > 0.72:
+            if sum(gray.crop((0, y, image.width, y + 1)).histogram()[:225]) / image.width > 0.72:
                 draw.line((0, y, image.width - 1, y), fill=(255, 255, 255), width=3)
         for y in range(max(0, image.height - band_y), image.height):
-            if sum(px[x, y] < 225 for x in range(image.width)) / image.width > 0.72:
+            if sum(gray.crop((0, y, image.width, y + 1)).histogram()[:225]) / image.width > 0.72:
                 draw.line((0, y, image.width - 1, y), fill=(255, 255, 255), width=3)
         for x in range(min(band_x, image.width)):
-            if sum(px[x, y] < 225 for y in range(image.height)) / image.height > 0.72:
+            if sum(gray.crop((x, 0, x + 1, image.height)).histogram()[:225]) / image.height > 0.72:
                 draw.line((x, 0, x, image.height - 1), fill=(255, 255, 255), width=3)
         for x in range(max(0, image.width - band_x), image.width):
-            if sum(px[x, y] < 225 for y in range(image.height)) / image.height > 0.72:
+            if sum(gray.crop((x, 0, x + 1, image.height)).histogram()[:225]) / image.height > 0.72:
                 draw.line((x, 0, x, image.height - 1), fill=(255, 255, 255), width=3)
 
     gray = ImageOps.grayscale(image)
@@ -99,10 +99,10 @@ def _ink_bounds_on_page(page_image: Image.Image, clip: fitz.Rect, scale_x: float
     band_x = max(5, int(crop.width * 0.04))
     # Suppress only long straight rules touching the crop's outer bands.
     for yy in list(range(min(band_y, crop.height))) + list(range(max(0, crop.height-band_y), crop.height)):
-        if sum(px[x, yy] < 225 for x in range(crop.width)) / crop.width > 0.72:
+        if sum(gray.crop((0, yy, crop.width, yy + 1)).histogram()[:225]) / crop.width > 0.72:
             draw.line((0, yy, crop.width - 1, yy), fill=(255, 255, 255), width=3)
     for xx in list(range(min(band_x, crop.width))) + list(range(max(0, crop.width-band_x), crop.width)):
-        if sum(px[xx, y] < 225 for y in range(crop.height)) / crop.height > 0.72:
+        if sum(gray.crop((xx, 0, xx + 1, crop.height)).histogram()[:225]) / crop.height > 0.72:
             draw.line((xx, 0, xx, crop.height - 1), fill=(255, 255, 255), width=3)
     mask = ImageOps.grayscale(crop).point(lambda value: 255 if value < 244 else 0)
     edge = 3

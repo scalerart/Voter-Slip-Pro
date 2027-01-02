@@ -39,18 +39,20 @@ def open_decoded(path):
     return doc
 
 _C = "[\u0995-\u09b9\u09ce\u09dc-\u09df]\u09bc?"
-_CL = f"(?:{_C}\u09cd)*{_C}(?:\u09cd\u09af)?"
+_CL = f"(?:{_C}\u09cd)*{_C}(?:\u09cd[\u09af\u09b2\u09ac])*"
 
 def reorder(text):
     """Visual glyph order -> Unicode logical order."""
+    text = text.replace("\ue002", "")  # .notdef: the PDF's own empty box
     text = re.sub(f"([\u09bf\u09c7\u09c8])({_CL})", r"\2\1", text)
-    text = re.sub(f"({_CL})([\u09be-\u09cc\u09d7\u0981]*)\ue001", "\u09b0\u09cd\\1\\2", text)
+    text = re.sub(f"({_CL}\u09cd?)([\u09be-\u09cc\u09d7\u0981]*)\ue001", "\u09b0\u09cd\\1\\2", text)
     text = re.sub("\u0981([\u09be-\u09cc])", "\\1\u0981", text)
+    text = text.replace("\x00", "")
     return text.replace("\u09c7\u09be", "\u09cb").replace("\u09c7\u09d7", "\u09cc")
 
 _REC = re.compile(
-    r"^([০-৯]{4})\. নাম: ?(.*)\nভোটার নং: ?([০-৯]+)\nপিতা: ?(.*)\nমাতা: ?(.*)\n"
-    r"পেশা: ?(.*?),? ?জন্ম তারিখ: ?([০-৯/]+)\nঠিকানা: ?(.*(?:\n(?![০-৯]{4}\.).*(?:লক্ষ্মীপুর|রায়পুর).*)?)", re.M)
+    r"^([০-৯]{3,4})\. নাম: ?(.*)\nভোটার নং: ?([০-৯]+)\nপিতা: ?(.*)\nমাতা: ?(.*)\n"
+    r"পেশা: ?(.*?),? ?জন্ম তারিখ: ?([০-৯/]+)\nঠিকানা: ?(.*(?:\n(?![০-৯]{3,4}\.).*(?:লক্ষ্মীপুর|রায়পুর).*)?)", re.M)
 
 def parse_pdf(path):
     return _parse(str(path), Path(path).stat().st_mtime_ns)
@@ -66,5 +68,5 @@ def _parse(path, _mtime):
     for m in _REC.finditer(text):
         values = [v.replace("\n", " ").strip() for v in m.groups()]
         if not any("\ue000" in v or "\ue001" in v for v in values):
-            out[values[0]] = dict(zip(keys, values))
+            out[values[0].zfill(4).replace("0", "০")] = dict(zip(keys, values))
     return out

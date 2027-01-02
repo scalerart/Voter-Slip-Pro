@@ -961,11 +961,29 @@ def _apply_house_aliases(record: dict) -> dict:
     return record if name == original else {**record, "house_name": name.strip()}
 
 
+from xml.sax.saxutils import escape
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
+
+
 def export_house_word(output_path: str, import_ids: list[int] | None = None) -> dict:
     destination = os.path.abspath(os.path.expanduser(output_path))
     if not destination.lower().endswith(".docx"):
         raise ValueError("Word ফাইলের এক্সটেনশন .docx হতে হবে")
     records = get_records(import_ids)
+    ids = sorted({r.get("import_id") for r in records} - {None})
+    if len(ids) > 1:
+        # One Word file per imported PDF (ward / gender batch), in a folder beside the chosen name.
+        folder = destination[:-5] + "_batches"
+        os.makedirs(folder, exist_ok=True)
+        done = []
+        for i in ids:
+            first = next(r for r in records if r.get("import_id") == i)
+            stem = os.path.splitext(str(first.get("file_name") or f"batch_{i}"))[0]
+            done.append(export_house_word(os.path.join(folder, f"{i:03d}_{stem}.docx"), [i]))
+        total = {k: (sum(d[k] for d in done) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+                 for k, v in done[0].items()}
+        return {**total, "output_path": folder, "files": [d["output_path"] for d in done]}
     if not records:
         raise ValueError("Word তৈরির জন্য কোনো ভোটার রেকর্ড নেই")
     # Large imports must remain batch-exportable. Export is not blocked for
@@ -1041,29 +1059,26 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
         return p
 
     def table(headers, rows, widths, centered, size, border, total=False):
-        t = doc.add_table(rows=1 + len(rows), cols=len(headers))
-        t.alignment, t.autofit = WD_TABLE_ALIGNMENT.CENTER, False
-        borders = flag(t._tbl.tblPr, "tblBorders")
-        for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            flag(borders, edge, val="single", sz=4, color=border)
-        for col, w in zip(t._tbl.tblGrid, widths):
-            col.set(qn("w:w"), str(int(w * 1440)))
-        for i, (row, values) in enumerate(zip(t.rows, [headers] + rows)):
-            trpr = row._tr.get_or_add_trPr()
-            flag(trpr, "cantSplit")
-            if i == 0:
-                flag(trpr, "tblHeader")
+        # Built as one XML string: python-docx cell access is far too slow for a union.
+        tw = [int(w * 1440) for w in widths]
+        half = int(size * 2)
+        edges = "".join(f'<w:{e} w:val="single" w:sz="4" w:color="{border}"/>' for e in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        out = [f'<w:tbl {nsdecls("w")}><w:tblPr><w:tblW w:w="{sum(tw)}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>{edges}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>']
+        out += [f'<w:gridCol w:w="{w}"/>' for w in tw] + ['</w:tblGrid>']
+        for i, values in enumerate([headers] + rows):
             last = total and i == len(rows)
             fill = "1E4E79" if i == 0 else "E2E8F0" if last else "F8FAFC" if i % 2 == 0 else "FFFFFF"
-            for j, (cell, value) in enumerate(zip(row.cells, values)):
-                cell.width = Inches(widths[j])
-                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-                flag(cell._tc.get_or_add_tcPr(), "shd", val="clear", fill=fill)
-                p = cell.paragraphs[0]
-                p.paragraph_format.space_after = Pt(0)
-                if i == 0 or j in centered:
-                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                write(p, value, size, i == 0 or last, "FFFFFF" if i == 0 else None)
+            bold = "<w:b/><w:bCs/>" if i == 0 or last else ""
+            color = '<w:color w:val="FFFFFF"/>' if i == 0 else ""
+            out.append('<w:tr><w:trPr><w:cantSplit/>' + ('<w:tblHeader/>' if i == 0 else '') + '</w:trPr>')
+            for j, value in enumerate(values):
+                jc = "center" if i == 0 or j in centered else "left"
+                out.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw[j]}" w:type="dxa"/><w:shd w:val="clear" w:fill="{fill}"/><w:vAlign w:val="center"/></w:tcPr>'
+                           f'<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="{jc}"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:eastAsia="{font}" w:cs="{font}"/>{bold}{color}<w:sz w:val="{half}"/><w:szCs w:val="{half}"/></w:rPr>'
+                           f'<w:t xml:space="preserve">{escape(value)}</w:t></w:r></w:p></w:tc>')
+            out.append('</w:tr>')
+        out.append('</w:tbl>')
+        doc.element.body.sectPr.addprevious(parse_xml("".join(out)))
 
     def bn(n):
         return str(n).translate(EN_TO_BN)
@@ -1109,7 +1124,8 @@ def export_house_word(output_path: str, import_ids: list[int] | None = None) -> 
     temp = destination + ".tmp.docx"
     doc.save(temp)
     # audit: every field in the saved file must equal the stored record
-    actual = [[c.text for c in row.cells] for t in Document(temp).tables[1:] for row in t.rows[1:]]
+    actual = [["".join(x.text or "" for x in c.iter(qn("w:t"))) for c in row.findall(qn("w:tc"))]
+              for t in Document(temp).element.body.findall(qn("w:tbl"))[1:] for row in t.findall(qn("w:tr"))[1:]]
     if actual != expected:
         os.remove(temp)
         raise RuntimeError("Word অডিট ব্যর্থ: ফাইলের তথ্য সংরক্ষিত রেকর্ডের সাথে মেলেনি")

@@ -62,3 +62,11 @@ tbody tr:hover td{background:var(--accent-soft)}
 :root[data-theme="light"] :is([class*="text-emerald-1"],[class*="text-emerald-2"],[class*="text-emerald-3"]){color:#06694b!important}
 :root[data-theme="light"] :is([class*="text-amber-1"],[class*="text-amber-2"],[class*="text-amber-3"]){color:#8a5300!important}
 :root[data-theme="light"] :is([class*="text-sky-2"],[class*="text-sky-3"],[class*="text-blue-2"],[class*="text-blue-3"]){color:#075985!important}
+
+/* Modern surface treatment */
+[class*="rounded-2xl"],[class*="rounded-xl"][class*="border"]{box-shadow:0 1px 2px rgb(0 0 0/.06),0 8px 24px -16px rgb(0 0 0/.25)}
+input,select,textarea{min-height:40px;border-radius:10px}
+input[type="checkbox"],input[type="radio"]{min-height:0}
+button{border-radius:10px;font-weight:600}
+aside button{min-height:42px}
+h1,h2{letter-spacing:0;text-wrap:balance}
