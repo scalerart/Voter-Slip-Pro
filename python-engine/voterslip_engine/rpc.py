@@ -196,6 +196,17 @@ def handle_request(method: str, params: dict):
             )
             return {"id": cur.lastrowid, "saved": True}
 
+    if method in ("delete_imports", "delete_export_jobs"):
+        single = method[:-1]
+        deleted, failed = 0, []
+        for item in [int(i) for i in params.get("ids", [])]:
+            try:
+                handle_request(single, {"id": item, "delete_file": params.get("delete_file", True)})
+                deleted += 1
+            except Exception as exc:
+                failed.append({"id": item, "error": str(exc)})
+        return {"deleted": deleted, "failed": failed}
+
     if method == "delete_export_job":
         job_id = int(params["id"])
         delete_file = bool(params.get("delete_file", True))

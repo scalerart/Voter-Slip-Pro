@@ -643,7 +643,6 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                 ) & bounds
             except (TypeError, ValueError, json.JSONDecodeError):
                 rect = bounds
-            raw = page.get_text("text", clip=rect, sort=True).strip()
             fallback_serial = str(row["original_serial"] or "")
             # Verified glyph decoding overrides both the broken text layer and OCR.
             if source not in decoded:
@@ -652,6 +651,8 @@ def extract_records(import_ids: list[int], force: bool = False, after_crop_id: i
                 except Exception:
                     decoded[source] = {}
             exact = decoded[source].get(_digits(fallback_serial).zfill(4).translate(EN_TO_BN))
+            # Exact records need no second read of the page.
+            raw = " ".join(exact.values()) if exact else page.get_text("text", clip=rect, sort=True).strip()
             if re.search(r"কর্তন\s*করা\s*হয়েছে|মাইগ্রেটেড", raw):
                 skipped += 1
                 continue

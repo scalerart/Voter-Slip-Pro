@@ -639,6 +639,18 @@ export default function App() {
     } catch (e: any) { setStatus({ type: 'err', text: 'ভোটারের ক্রপ দেখা যায়নি: ' + e.message }); }
   };
 
+  const [pickedJobs, setPickedJobs] = useState<number[]>([]);
+  const bulkDelete = async (method: 'delete_imports' | 'delete_export_jobs', ids: number[]) => {
+    if (!ids.length || !window.confirm(`${ids.length}টি ${method === 'delete_imports' ? 'তালিকা ও সংশ্লিষ্ট ভোটার তথ্য' : 'Job ও তার PDF ফাইল'} মুছে ফেলবেন? এটি ফেরত আনা যাবে না।`)) return;
+    setBusy(true);
+    try {
+      const res = await window.api.rpc(method, { ids, delete_file: true });
+      setPickedJobs([]); await loadAll();
+      setStatus({ type: res.failed?.length ? 'warn' : 'ok', text: `${res.deleted}টি মুছে ফেলা হয়েছে।${res.failed?.length ? ` ${res.failed.length}টি ব্যর্থ।` : ''}` });
+    } catch (e: any) { setStatus({ type: 'err', text: 'ডিলেট ব্যর্থ: ' + e.message }); }
+    finally { setBusy(false); }
+  };
+
   const handleDeleteExportJob = async (job: any) => {
     if (!window.confirm(`এই PDF Job এবং এর PDF ফাইল মুছে ফেলবেন?\n${job.output_path}`)) return;
     try {
@@ -1307,6 +1319,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
+                  {filteredImports.length > 0 && <button disabled={busy} onClick={() => bulkDelete('delete_imports', filteredImports.map((i: any) => i.id))} className="col-span-full justify-self-end rounded-lg border border-rose-500/50 px-3 py-2 text-xs text-rose-400">{`ফিল্টার করা ${filteredImports.length}টি তালিকা মুছুন`}</button>}
                   {filteredImports.map(imp => (
                     <tr key={imp.id} className="hover:bg-slate-800/30">
                       <td className="p-3.5">{imp.district} / {imp.upazila}</td>
@@ -1701,7 +1714,8 @@ export default function App() {
 
         {tab === 'history' && (
           <div className="space-y-5"><div><h2 className="text-2xl font-bold text-white">History & Jobs</h2><p className="mt-1 text-sm text-slate-400">{tr('সাম্প্রতিক PDF তৈরি, খোলা ও মুছে ফেলার ইতিহাস।','Recent PDF jobs, open and delete history.')}</p></div>
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">{exportJobs.length ? exportJobs.map((job:any)=><div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4 last:border-0"><div className="min-w-0"><div className="font-semibold text-white">{job.candidate_name || 'Candidate'} · {job.template_name || 'Voter slip PDF'}</div><div className="mt-1 text-xs text-slate-400">{job.total_slips} {tr('স্লিপ','slips')} · {job.total_pages} {tr('পৃষ্ঠা','pages')} · {job.print_mode === 'cut_stack' ? 'Cut & Stack' : 'Normal'} · {job.created_at}</div><div className="mt-1 max-w-2xl truncate text-[10px] text-slate-500">{job.output_path}</div></div><div className="flex gap-2"><button onClick={()=>window.api.openInFolder(job.output_path)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-emerald-300"><FolderOpen size={14} className="mr-1 inline"/>{tr('ফাইল খুলুন','Show file')}</button><button onClick={()=>handleDeleteExportJob(job)} className="rounded-lg border border-rose-500/30 px-3 py-2 text-xs text-rose-300"><Trash2 size={14} className="mr-1 inline"/>মুছুন</button></div></div>):<div className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো Export History নেই।','No export history yet.')}</div>}</div>
+            {exportJobs.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-300"><label className="flex items-center gap-2"><input type="checkbox" checked={pickedJobs.length === exportJobs.length} onChange={e => setPickedJobs(e.target.checked ? exportJobs.map((j: any) => j.id) : [])} />সব নির্বাচন</label><button disabled={busy || !pickedJobs.length} onClick={() => bulkDelete('delete_export_jobs', pickedJobs)} className="rounded-lg border border-rose-500/50 px-3 py-2 text-xs text-rose-400">{`নির্বাচিত ${pickedJobs.length}টি মুছুন`}</button></div>}
+            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">{exportJobs.length ? exportJobs.map((job:any)=><div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4 last:border-0"><input type="checkbox" aria-label="নির্বাচন" checked={pickedJobs.includes(job.id)} onChange={() => setPickedJobs(p => p.includes(job.id) ? p.filter(x => x !== job.id) : [...p, job.id])} /><div className="min-w-0 flex-1"><div className="font-semibold text-white">{job.candidate_name || 'Candidate'} · {job.template_name || 'Voter slip PDF'}</div><div className="mt-1 text-xs text-slate-400">{job.total_slips} {tr('স্লিপ','slips')} · {job.total_pages} {tr('পৃষ্ঠা','pages')} · {job.print_mode === 'cut_stack' ? 'Cut & Stack' : 'Normal'} · {job.created_at}</div><div className="mt-1 max-w-2xl truncate text-[10px] text-slate-500">{job.output_path}</div></div><div className="flex gap-2"><button onClick={()=>window.api.openInFolder(job.output_path)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-emerald-300"><FolderOpen size={14} className="mr-1 inline"/>{tr('ফাইল খুলুন','Show file')}</button><button onClick={()=>handleDeleteExportJob(job)} className="rounded-lg border border-rose-500/30 px-3 py-2 text-xs text-rose-300"><Trash2 size={14} className="mr-1 inline"/>মুছুন</button></div></div>):<div className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো Export History নেই।','No export history yet.')}</div>}</div>
           </div>
         )}
 
