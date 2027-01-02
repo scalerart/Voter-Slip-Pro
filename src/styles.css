@@ -70,3 +70,37 @@ input[type="checkbox"],input[type="radio"]{min-height:0}
 button{border-radius:10px;font-weight:600}
 aside button{min-height:42px}
 h1,h2{letter-spacing:0;text-wrap:balance}
+
+/* ---- Layout system and responsive rules ---- */
+.import-page{display:flex;flex-direction:column;gap:20px}
+.import-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:20px;align-items:start}
+.ui-card{display:flex;flex-direction:column;gap:14px;min-width:0;padding:20px;background:var(--surface);border:1px solid var(--border-strong);border-radius:16px}
+.ui-card>*{min-width:0;margin:0}
+.ui-card>div:not(.ui-grid){background:transparent;border:0;padding:0;box-shadow:none}
+.ui-card>div.overflow-x-auto{border:1px solid var(--border-strong);overflow-x:auto}
+.ui-head{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--text)}
+.ui-step{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:13px}
+.ui-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:12px}
+.ui-card>button{min-height:46px}
+.app-main{container-type:inline-size}
+img{max-width:100%}
+@media (max-width:860px){
+  .app-shell{flex-direction:column;height:100dvh}
+  .app-sidebar{width:100%!important;flex-direction:row!important;align-items:center;gap:8px;overflow-x:auto;padding:8px 10px!important;border-right:0!important;border-bottom:1px solid var(--border-strong)}
+  .app-sidebar nav{display:flex;flex-direction:row!important;gap:6px;margin:0!important}
+  .app-sidebar nav button{white-space:nowrap;width:auto!important}
+  .app-sidebar>:last-child,.app-sidebar p{display:none}
+  .app-sidebar>:first-child>:not(nav){display:none}
+  .app-sidebar>:first-child{display:flex;margin:0}
+  .app-main{min-height:0}
+}
+@media (max-width:640px){
+  .ui-card{padding:14px;border-radius:12px}
+  .app-main [class*="grid-cols-"]{grid-template-columns:minmax(0,1fr)!important}
+  .app-main [class*="col-span-"]{grid-column:auto!important}
+  .app-main [class*="justify-between"]{flex-wrap:wrap}
+}
+
+@media (max-width:860px){.topbar-control{width:auto!important;min-width:44px;padding:0 10px!important;font-size:12px!important;white-space:nowrap}}
+
+.suggestion-hint{display:none}
